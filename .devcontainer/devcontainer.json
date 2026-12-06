@@ -8,7 +8,6 @@
     "--gpus=all",
     "--network=host",
     "--ipc=host",
-    "--shm-size=32g",
     "--pids-limit=4096",
     "--ulimit", "memlock=-1",
     "--ulimit", "stack=67108864",
@@ -32,12 +31,12 @@
     "-v", "${localEnv:HOME}/.cache/uv:/root/.cache/uv:rw",
     "-v", "${localEnv:HOME}/.config/antigravity:/root/.config/antigravity:rw"
   ],
-  "forwardPorts": [8080, 6006],
+  "forwardPorts": [],
   "otherPortsAttributes": {
     "onAutoForward": "ignore"
   },
   "containerEnv": {
-    "GSPLAT_REPO": "/workspaces/gsplat",
+    "GSPLAT_REPO": "${containerWorkspaceFolder}",
     "DATASET_DIR": "/datasets/3dgs",
     "MEDIA_3DGS_DIR": "/media/3dgs",
     "OUTPUT_DIR": "/outputs/3dgs",
@@ -56,10 +55,6 @@
     "MPLCONFIGDIR": "/tmp/matplotlib"
   },
   "features": {
-    "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {
-      "version": "latest",
-      "enableOnStartup": true
-    },
     "ghcr.io/devcontainers/features/github-cli:1": {}
   },
   "customizations": {
@@ -79,8 +74,8 @@
         "remote.restoreForwardedPorts": false,
         "python.defaultInterpreterPath": "/opt/venv/bin/python",
         "python.analysis.extraPaths": [
-          "/workspaces/gsplat",
-          "/workspaces/gsplat/examples"
+          "${containerWorkspaceFolder}",
+          "${containerWorkspaceFolder}/examples"
         ],
         "python.analysis.indexing": true,
         "python.analysis.typeCheckingMode": "basic",
@@ -89,6 +84,6 @@
     }
   },
   "initializeCommand": "mkdir -p ${localEnv:HOME}/datasets/3dgs ${localEnv:HOME}/Documents/Tarfy/GTC-DC-2026/Media/3DGS ${localEnv:HOME}/models ${localEnv:HOME}/eval ${localEnv:HOME}/outputs/3dgs ${localEnv:HOME}/.cache/huggingface ${localEnv:HOME}/.cache/torch_extensions/gsplat-cu128-pt291 ${localEnv:HOME}/.cache/torch ${localEnv:HOME}/.cache/ccache ${localEnv:HOME}/.cache/uv ${localEnv:HOME}/.config/antigravity",
-  "postCreateCommand": "mkdir -p /tmp/matplotlib && chmod -R 777 /tmp/matplotlib && ln -sfn /media/3dgs /workspaces/gsplat/media_3dgs && (grep -qxF '/media_3dgs' /workspaces/gsplat/.git/info/exclude 2>/dev/null || echo '/media_3dgs' >> /workspaces/gsplat/.git/info/exclude) && BUILD_NO_CUDA=1 uv pip install --python /opt/venv/bin/python --no-build-isolation --no-deps -e /workspaces/gsplat && if [ -f .devcontainer/init_agent_workspace.sh ]; then bash .devcontainer/init_agent_workspace.sh; fi",
-  "postStartCommand": "nvidia-smi --query-gpu=index,name,driver_version,memory.total --format=csv,noheader && nvcc --version | tail -n 1 && (cd / && python -c \"import importlib.util, torch, fused_ssim, fused_bilagrid, ppisp, pycolmap, cv2, pytest, torchpq; spec = importlib.util.find_spec('gsplat'); assert spec and spec.origin and spec.origin.startswith('/workspaces/gsplat'), spec; print('torch:', torch.__version__, 'cuda:', torch.cuda.is_available(), 'arch:', torch.cuda.get_arch_list()[-3:], 'gsplat_origin:', spec.origin)\") && command -v ccache colmap agy"
+  "postCreateCommand": "mkdir -p /tmp/matplotlib && chmod -R 777 /tmp/matplotlib && ln -sfn /media/3dgs \"${containerWorkspaceFolder}/media_3dgs\" && (cd \"${containerWorkspaceFolder}\" && EXCLUDE_FILE=\"$(git -c safe.directory='*' rev-parse --git-path info/exclude 2>/dev/null || true)\" && if [ -n \"$EXCLUDE_FILE\" ]; then mkdir -p \"$(dirname \"$EXCLUDE_FILE\")\" && (grep -qxF '/media_3dgs' \"$EXCLUDE_FILE\" 2>/dev/null || echo '/media_3dgs' >> \"$EXCLUDE_FILE\"); fi) && BUILD_NO_CUDA=1 uv pip install --python /opt/venv/bin/python --no-build-isolation --no-deps -e \"${containerWorkspaceFolder}\" && if [ -f \"${containerWorkspaceFolder}/.devcontainer/init_agent_workspace.sh\" ]; then bash \"${containerWorkspaceFolder}/.devcontainer/init_agent_workspace.sh\"; fi",
+  "postStartCommand": "nvidia-smi --query-gpu=index,name,driver_version,memory.total --format=csv,noheader && nvcc --version | tail -n 1 && (cd / && python -c \"import importlib.util, os, torch, fused_ssim, fused_bilagrid, ppisp, pycolmap, cv2, pytest, torchpq; repo = os.environ['GSPLAT_REPO']; spec = importlib.util.find_spec('gsplat'); assert spec and spec.origin and spec.origin.startswith(repo), spec; print('torch:', torch.__version__, 'cuda:', torch.cuda.is_available(), 'arch:', torch.cuda.get_arch_list()[-3:], 'gsplat_origin:', spec.origin)\") && command -v rg ccache colmap agy"
 }
