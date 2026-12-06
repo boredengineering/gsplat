@@ -1,0 +1,94 @@
+{
+  "name": "3DGS gsplat Blackwell & Antigravity Dev Container",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".."
+  },
+  "runArgs": [
+    "--gpus=all",
+    "--network=host",
+    "--ipc=host",
+    "--shm-size=32g",
+    "--pids-limit=4096",
+    "--ulimit", "memlock=-1",
+    "--ulimit", "stack=67108864",
+    "-e", "DISPLAY=${localEnv:DISPLAY}",
+    "-e", "NVIDIA_VISIBLE_DEVICES=all",
+    "-e", "NVIDIA_DRIVER_CAPABILITIES=all",
+    "-e", "VK_ICD_FILENAMES=/etc/vulkan/icd.d/nvidia_icd.json",
+    "-e", "GEMINI_API_KEY=${localEnv:GEMINI_API_KEY}",
+    "-e", "ANTHROPIC_API_KEY=${localEnv:ANTHROPIC_API_KEY}",
+    "-e", "OPENAI_API_KEY=${localEnv:OPENAI_API_KEY}",
+    "-v", "/tmp/.X11-unix:/tmp/.X11-unix:rw",
+    "-v", "${localEnv:HOME}/datasets:/datasets:rw",
+    "-v", "${localEnv:HOME}/Documents/Tarfy/GTC-DC-2026/Media/3DGS:/media/3dgs:rw",
+    "-v", "${localEnv:HOME}/models:/models:rw",
+    "-v", "${localEnv:HOME}/eval:/eval:rw",
+    "-v", "${localEnv:HOME}/outputs:/outputs:rw",
+    "-v", "${localEnv:HOME}/.cache/huggingface:/root/.cache/huggingface:rw",
+    "-v", "${localEnv:HOME}/.cache/torch_extensions/gsplat-cu128-pt291:/root/.cache/torch_extensions:rw",
+    "-v", "${localEnv:HOME}/.cache/torch:/root/.cache/torch:rw",
+    "-v", "${localEnv:HOME}/.cache/ccache:/root/.cache/ccache:rw",
+    "-v", "${localEnv:HOME}/.cache/uv:/root/.cache/uv:rw",
+    "-v", "${localEnv:HOME}/.config/antigravity:/root/.config/antigravity:rw"
+  ],
+  "forwardPorts": [8080, 6006],
+  "otherPortsAttributes": {
+    "onAutoForward": "ignore"
+  },
+  "containerEnv": {
+    "GSPLAT_REPO": "/workspaces/gsplat",
+    "DATASET_DIR": "/datasets/3dgs",
+    "MEDIA_3DGS_DIR": "/media/3dgs",
+    "OUTPUT_DIR": "/outputs/3dgs",
+    "HF_HOME": "/root/.cache/huggingface",
+    "TORCH_EXTENSIONS_DIR": "/root/.cache/torch_extensions",
+    "TORCH_CUDA_ARCH_LIST": "12.0",
+    "BUILD_CAMERA_WRAPPERS": "1",
+    "NUM_CHANNELS": "1,3,4,6,8,21,23,24,32,128",
+    "PYTORCH_NVCC": "ccache /usr/local/cuda/bin/nvcc",
+    "CXX": "ccache g++",
+    "TORCH_EXTENSION_SKIP_NVCC_GEN_DEPENDENCIES": "1",
+    "TORCH_DONT_CHECK_COMPILER_ABI": "1",
+    "CCACHE_DIR": "/root/.cache/ccache",
+    "CCACHE_MAXSIZE": "20G",
+    "QT_QPA_PLATFORM": "offscreen",
+    "MPLCONFIGDIR": "/tmp/matplotlib"
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {
+      "version": "latest",
+      "enableOnStartup": true
+    },
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "ms-python.vscode-pylance",
+        "ms-toolsai.jupyter",
+        "ms-vscode.cpptools",
+        "tamasfe.even-better-toml",
+        "redhat.vscode-yaml",
+        "eamodio.gitlens",
+        "yzhang.markdown-all-in-one"
+      ],
+      "settings": {
+        "remote.autoForwardPorts": false,
+        "remote.restoreForwardedPorts": false,
+        "python.defaultInterpreterPath": "/opt/venv/bin/python",
+        "python.analysis.extraPaths": [
+          "/workspaces/gsplat",
+          "/workspaces/gsplat/examples"
+        ],
+        "python.analysis.indexing": true,
+        "python.analysis.typeCheckingMode": "basic",
+        "terminal.integrated.defaultProfile.linux": "bash"
+      }
+    }
+  },
+  "initializeCommand": "mkdir -p ${localEnv:HOME}/datasets/3dgs ${localEnv:HOME}/Documents/Tarfy/GTC-DC-2026/Media/3DGS ${localEnv:HOME}/models ${localEnv:HOME}/eval ${localEnv:HOME}/outputs/3dgs ${localEnv:HOME}/.cache/huggingface ${localEnv:HOME}/.cache/torch_extensions/gsplat-cu128-pt291 ${localEnv:HOME}/.cache/torch ${localEnv:HOME}/.cache/ccache ${localEnv:HOME}/.cache/uv ${localEnv:HOME}/.config/antigravity",
+  "postCreateCommand": "mkdir -p /tmp/matplotlib && chmod -R 777 /tmp/matplotlib && ln -sfn /media/3dgs /workspaces/gsplat/media_3dgs && (grep -qxF '/media_3dgs' /workspaces/gsplat/.git/info/exclude 2>/dev/null || echo '/media_3dgs' >> /workspaces/gsplat/.git/info/exclude) && BUILD_NO_CUDA=1 uv pip install --python /opt/venv/bin/python --no-build-isolation --no-deps -e /workspaces/gsplat && if [ -f .devcontainer/init_agent_workspace.sh ]; then bash .devcontainer/init_agent_workspace.sh; fi",
+  "postStartCommand": "nvidia-smi --query-gpu=index,name,driver_version,memory.total --format=csv,noheader && nvcc --version | tail -n 1 && (cd / && python -c \"import importlib.util, torch, fused_ssim, fused_bilagrid, ppisp, pycolmap, cv2, pytest, torchpq; spec = importlib.util.find_spec('gsplat'); assert spec and spec.origin and spec.origin.startswith('/workspaces/gsplat'), spec; print('torch:', torch.__version__, 'cuda:', torch.cuda.is_available(), 'arch:', torch.cuda.get_arch_list()[-3:], 'gsplat_origin:', spec.origin)\") && command -v ccache colmap agy"
+}

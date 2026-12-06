@@ -1,0 +1,8 @@
+# BuildKit per-Dockerfile ignore rules: keep Docker build context minimal
+# so .git, build/, results/, and assets/ are not sent to the daemon.
+*
+!setup.py
+!pyproject.toml
+!config.yaml
+!gsplat/version.py
+!examples/requirements.txt
