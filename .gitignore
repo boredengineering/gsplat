@@ -133,3 +133,22 @@ results
 planning/*.html
 
 scratch/**
+
+# Local IDE & agent runtime state
+.vscode/mcp.json
+.hermes/
+.claude/*
+!.claude/skills
+skills-lock.json
+.agents/skills-lock.json
+.agents/scratch/*
+
+# Ignore dynamically fetched external skills by default
+.agents/skills/*
+
+# Whitelist tracked first-party skill symlinks and workspace skills
+!.agents/skills/commit-and-pr
+!.agents/skills/dev-container
+!.agents/skills/run-tests
+!.agents/skills/setup-gsplat
+!.agents/skills/session-memory/
