@@ -1,7 +1,7 @@
 # Plan: NVIDIA GTC DC 2026 Sign — 5-Stage 3DGS Pipeline (GPU1 / RTX 5090) & `GaussianWrapping` Readiness
 
 - **Project**: 3D Gaussian Splatting reconstruction of the **NVIDIA GTC DC 2026** sign
-- **Status**: Stages 1–5 (v1) Verified & Delivered (See [`../notes/Nvidia_GTC-DC-2026-3dgs-report.md`](../notes/Nvidia_GTC-DC-2026-3dgs-report.md)); v2+ Roadmap (Phases A–D) Reviewed & Verified by 3-Agent Audit Squad (Awaiting Approval to Execute Phase A)
+- **Status**: Stages 1–5 (v1) & Phase A v2.1-HD (SAM 2.1 Video-Tracked 40k) Verified & Delivered (See [`../notes/Nvidia_GTC-DC-2026-3dgs-report.md`](../notes/Nvidia_GTC-DC-2026-3dgs-report.md)); Phase A.4–A.5 & Phases B–D Ready
 - **Target GPU**: **`GPU1` (`CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1`) — NVIDIA GeForce RTX 5090 (32 GB, `sm_120`)**
 - **Input Footage**: `media_3dgs/DJI_20261203140438_0492_D.MP4` (DJI Osmo Pocket 3; 6 streams: Stream `0:v:0` is 1920×1080 HEVC Main 10 `yuv420p10le`, `color_range=tv`, `bt709`, 59.94 fps, 177.68 s / 10,650 frames, 37.6 Mbps; Stream `0:5` is a 1280×720 MJPEG `attached_pic` thumbnail)
 - **Working Storage (Most Free Space)**: Fast NVMe via repo-root symlinks `data/` and `results/` (`gsplat_3dgs` → `/mnt/models_fast/gsplat`, **2.5 TB free**, 32% used), plus `TMPDIR=/mnt/models_fast/gsplat/tmp`
@@ -409,6 +409,37 @@ python examples/simple_trainer.py default \
   - [`examples/simple_trainer_2dgs.py`](../../../examples/simple_trainer_2dgs.py) offers 2D Gaussian surfels (normal consistency + depth distortion losses), **but note verified code gaps before running**: it has **no `--save_ply`** (`.pt` checkpoints + `simple_viewer_2dgs.py` only), **no `--cache_images`**, **no `--disable_video`**, uses flat CLI flags (`--absgrad`, `--grow_grad2d`, asserts `--antialiased` is False), leaves `normal_loss`/`dist_loss` unmasked, ignores `masks` in `eval()`, and omits `scene_scale` in `strategy.initialize_state()`. Fix those targeted items first if a full 2DGS A/B is desired.
 - **D.2 — Watertight Textured Mesh (`GaussianWrapping`)**:
   - Run Stage 6 (`diego1401/GaussianWrapping`) inside a dedicated sibling container using our masked/undistorted `data/dji_0492_undistorted/` dataset for watertight textured `.obj`/`.ply` meshes (`*_texture_refined`).
+
+---
+
+### Live-Verified Model Download, `hf` CLI, Storage & Gap Matrix (All Phases)
+
+#### Container Tooling & Storage Audit
+- **`hf` CLI**: Already installed at `/opt/venv/bin/hf` (**`huggingface_hub 2.6.0`** — latest release, no install/upgrade needed).
+- **HF Authentication**: Currently **anonymous** (`HF token present: False`). All 7 models below across Phases A–C are **`gated=False`** (public downloads work without login); `hf auth login` is only needed if adding gated world models later (e.g., NVIDIA Cosmos Predict).
+- **Critical Storage Routing**: Primary NVMe (`/` & `/root/.cache/huggingface`, already holding `409 GB` of HF cache) has `100 GB` free (`98%` full), while `/mnt/models_fast` has **`2.5 TB` free** (`32%` used). **Every model download, `hf download`, and isolated venv MUST redirect caches to `/mnt/models_fast/gsplat/cache/{hf,torch,uv,pip}`** (never default `/root/.cache/*`):
+  ```bash
+  export HF_HOME=/mnt/models_fast/gsplat/cache/hf
+  export TORCH_HOME=/mnt/models_fast/gsplat/cache/torch
+  export UV_CACHE_DIR=/mnt/models_fast/gsplat/cache/uv
+  export PIP_CACHE_DIR=/mnt/models_fast/gsplat/cache/pip
+  export XDG_CACHE_HOME=/mnt/models_fast/gsplat/cache
+  export TMPDIR=/mnt/models_fast/gsplat/tmp
+  ```
+
+#### Exact Model Sizes, Access & Gaps by Phase
+
+| Phase | Artifact / Model ID | Source & Access (Live-Verified) | Size | Remaining Gaps Before Execution |
+| :--- | :--- | :--- | ---: | :--- |
+| **Phase A** *(Ready Now)* | `maskrcnn_resnet50_fpn_v2` + `deeplabv3_resnet101` | PyTorch CDN, HTTP 200, public (`torchvision 0.24.1` installed) | **0.43 GB** (`185.8 + 244.5 MB`) | **Zero package/auth/container gaps.** Only 2 minimal code edits in `examples/datasets/colmap.py` & `examples/simple_trainer.py` (A.1) + export `TORCH_HOME`. |
+| **Phase A** *(Optional)* | `facebook/sam2.1-hiera-large` | HF public (`gated=False`) | **1.80 GB** | `sam2` package not in `/opt/venv` (use isolated venv only if needed beyond `torchvision`). |
+| **Phase B** (`Difix3D+`) | `nvidia/difix_ref` (and/or `nvidia/difix`) | HF public (`gated=False`), downloadable via `hf download` | **5.17 GB** each | `diffusers`, `transformers`, `accelerate` missing from `/opt/venv` → create isolated venv `gsplat_3dgs/tools/Difix3D/.venv` (`torch 2.9.1+cu128`, PyTorch SDPA, no `xformers`) + pad-to-64 script. |
+| **Phase C.1** (Depth Priors) | `depth-anything/Depth-Anything-V2-Large-hf` (or `Metric-Outdoor`, `Ruicheng/moge-vitl`, `apple/DepthPro`) | HF public (`gated=False`), downloadable via `hf download` | **1.26–1.90 GB** | `transformers` / `timm` missing from `/opt/venv` → isolated venv on `/mnt/models_fast/gsplat/tools/` + dense-depth loader wiring to `gsplat.losses.pearson_depth_loss`. |
+| **Phase C.2** (DC LiDAR GEOINT) | `USGS_LPC_Sandy_Supplemental_NCR_VA_MD_DC_QL2_LiDAR_18SUJ322306.laz` *(plus newer DC OCTO QL0/QL1 if desired)* | USGS TNM API live-verified for `38.8938362, -77.0316168`, direct HTTPS | **0.17 GB** (`173.6 MB`) | `laspy[lazrs]`, `pyproj` (`GEOID18`), `open3d`, `shapely` missing from `/opt/venv` → isolated geospatial venv `gsplat_3dgs/tools/geoint/.venv` + Sim(3)/ICP & `inv(parser.transform)` export script. |
+| **Phase D.1** (`2DGS`) | None (uses `examples/simple_trainer_2dgs.py`) | Built-in | **0 GB** | Trainer gaps: no `--save_ply`, no `--cache_images`, no `--disable_video`, unmasked `normal_loss`/`dist_loss`, unmasked `eval()`, missing `scene_scale` in `initialize_state()`. |
+| **Phase D.2** (`GaussianWrapping`) | `diego1401/GaussianWrapping` + 9 CUDA submodules | GitHub public | ~2–4 GB build | Missing C++/EGL dev headers (`libcgal-dev`, `libgmp-dev`, `libmpfr-dev`, `libboost-all-dev`, `libeigen3-dev`, `libegl1-mesa-dev`, `libglvnd-dev`) + `open3d`/`skimage`/`torch_geometric`/9 submodules → dedicated sibling `cu128`/`sm_120` container. |
+
+- **Total Model + Data Disk Budget (Phases A–C Combined)**: ~`7–10 GB` of weights/tiles + ~`15–20 GB` of isolated venvs/caches/outputs — easily absorbed by `/mnt/models_fast` (**`2.5 TB` free**, `< 1.5%` of remaining capacity).
 
 ---
 

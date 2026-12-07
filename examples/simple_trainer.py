@@ -39,11 +39,14 @@ from datasets.traj import (
     generate_spiral_path,
 )
 from gsplat.losses import (
+    create_ssim_window,
     depth_l1_loss,
     l1_loss,
+    masked_l1,
     opacity_reg_loss,
     scale_reg_loss,
     ssim_loss,
+    torch_ssim_loss,
     total_variation_loss,
 )
 from torch import Tensor
@@ -754,7 +757,7 @@ class Runner:
             **kwargs,
         )
         if masks is not None:
-            render_colors[~masks] = 0
+            render_colors[..., :3][~masks] = 0
 
         if self.cfg.post_processing is not None:
             # Create pixel coordinates [H, W, 2] with +0.5 center offset
@@ -955,10 +958,10 @@ class Runner:
 
             # loss
             if masks is not None:
-                # Exclude masked pixels (e.g. ego vehicle) from L1.
+                # Exclude masked pixels (e.g. ego vehicle / dynamic distractors) from L1.
                 # For SSIM (patch-based), zero out both sides at masked locations
                 # so masked patches don't pull colors toward an arbitrary value.
-                l1loss = l1_loss(colors[masks], pixels[masks]).mean()
+                l1loss = masked_l1(colors, pixels, masks[..., None])
                 colors_ssim = colors * masks[..., None]
                 pixels_ssim = pixels * masks[..., None]
             else:
@@ -969,7 +972,7 @@ class Runner:
                 colors_ssim.permute(0, 3, 1, 2), pixels_ssim.permute(0, 3, 1, 2)
             )
             loss = torch.lerp(l1loss, ssimloss, cfg.ssim_lambda)
-            if cfg.depth_loss:
+            if cfg.depth_loss and points.shape[1] > 0:
                 # query depths from depth map
                 points = torch.stack(
                     [
@@ -988,6 +991,8 @@ class Runner:
                     depths, depths_gt, scene_scale=self.scene_scale
                 )
                 loss += depthloss * cfg.depth_lambda
+            elif cfg.depth_loss:
+                depthloss = colors.new_zeros(())
             if cfg.post_processing == "bilateral_grid":
                 post_processing_reg_loss = 10 * total_variation_loss(
                     self.post_processing_module.grids
@@ -1216,11 +1221,14 @@ class Runner:
         world_rank = self.world_rank
         world_size = self.world_size
 
+        if len(self.valset) == 0:
+            return
         valloader = torch.utils.data.DataLoader(
             self.valset, batch_size=1, shuffle=False, num_workers=1
         )
         ellipse_time = 0
         metrics = defaultdict(list)
+        ssim_window = None
         for i, data in enumerate(valloader):
             camtoworlds = data["camtoworld"].to(device)
             Ks = data["K"].to(device)
@@ -1242,7 +1250,7 @@ class Runner:
                 sh_degree=cfg.sh_degree,
                 near_plane=cfg.near_plane,
                 far_plane=cfg.far_plane,
-                masks=masks,
+                masks=None,
                 frame_idcs=None,  # For novel views, pass None (no per-frame parameters available)
                 camera_idcs=data["camera_idx"].to(device),
                 exposure=exposure,
@@ -1267,6 +1275,27 @@ class Runner:
                 metrics["psnr"].append(self.psnr(colors_p, pixels_p))
                 metrics["ssim"].append(self.ssim(colors_p, pixels_p))
                 metrics["lpips"].append(self.lpips(colors_p, pixels_p))
+                if masks is not None and masks.any():
+                    mse = ((colors[masks] - pixels[masks]) ** 2).mean().clamp(min=1e-10)
+                    metrics["masked_psnr"].append(10.0 * torch.log10(1.0 / mse))
+                    if ssim_window is None:
+                        ssim_window = create_ssim_window(11, 3, device=device)
+                    ssim_map = torch_ssim_loss(colors_p, pixels_p, ssim_window)
+                    # Erode keep mask by half the 11x11 window so boundary patches
+                    # touching masked distractors do not skew masked_ssim.
+                    eroded = (
+                        -F.max_pool2d(
+                            (-masks.float()).unsqueeze(1),
+                            kernel_size=11,
+                            stride=1,
+                            padding=5,
+                        ).squeeze(1)
+                        > 0.5
+                    )
+                    eval_mask = eroded if eroded.any() else masks
+                    metrics["masked_ssim"].append(
+                        ssim_map.mean(dim=1)[eval_mask].mean()
+                    )
                 # Compute color-corrected metrics for fair comparison across methods
                 if cfg.use_color_correction_metric:
                     if cfg.color_correct_method == "affine":
@@ -1288,9 +1317,15 @@ class Runner:
                     "num_GS": len(self.splats["means"]),
                 }
             )
+            masked_str = (
+                f"Masked_PSNR: {stats['masked_psnr']:.3f}, Masked_SSIM: {stats['masked_ssim']:.4f} "
+                if "masked_psnr" in stats
+                else ""
+            )
             if cfg.use_color_correction_metric:
                 print(
                     f"PSNR: {stats['psnr']:.3f}, SSIM: {stats['ssim']:.4f}, LPIPS: {stats['lpips']:.3f} "
+                    f"{masked_str}"
                     f"CC_PSNR: {stats['cc_psnr']:.3f}, CC_SSIM: {stats['cc_ssim']:.4f}, CC_LPIPS: {stats['cc_lpips']:.3f} "
                     f"Time: {stats['ellipse_time']:.3f}s/image "
                     f"Number of GS: {stats['num_GS']}"
@@ -1298,6 +1333,7 @@ class Runner:
             else:
                 print(
                     f"PSNR: {stats['psnr']:.3f}, SSIM: {stats['ssim']:.4f}, LPIPS: {stats['lpips']:.3f} "
+                    f"{masked_str}"
                     f"Time: {stats['ellipse_time']:.3f}s/image "
                     f"Number of GS: {stats['num_GS']}"
                 )

@@ -456,11 +456,17 @@ class Dataset:
         self.patch_size = patch_size
         self.load_depths = load_depths
         indices = np.arange(len(self.parser.image_names))
-        if split == "train":
+        if self.parser.test_every <= 0:
+            self.indices = (
+                indices if split == "train" else np.array([], dtype=indices.dtype)
+            )
+        elif split == "train":
             self.indices = indices[indices % self.parser.test_every != 0]
         else:
             self.indices = indices[indices % self.parser.test_every == 0]
         self.images: Optional[List[torch.Tensor]] = None
+        self.masks_dir = os.path.join(self.parser.data_dir, "masks")
+        self.has_per_image_masks = os.path.isdir(self.masks_dir)
 
     def __len__(self):
         return len(self.indices)
@@ -505,12 +511,47 @@ class Dataset:
         camtoworlds = self.parser.camtoworlds[index]
         mask = self.parser.mask_dict[camera_id]
 
+        if self.has_per_image_masks:
+            img_name = self.parser.image_names[index]
+            stem = os.path.splitext(img_name)[0]
+            cand_paths = [
+                os.path.join(self.masks_dir, img_name),
+                os.path.join(self.masks_dir, f"{stem}.png"),
+            ]
+            img_mask_path = next((p for p in cand_paths if os.path.isfile(p)), None)
+            if img_mask_path is not None:
+                img_mask = imageio.imread(img_mask_path)
+                if img_mask.ndim == 3:
+                    img_mask = img_mask[..., 0]
+                params = self.parser.params_dict[camera_id]
+                if len(params) > 0:
+                    mapx, mapy = (
+                        self.parser.mapx_dict[camera_id],
+                        self.parser.mapy_dict[camera_id],
+                    )
+                    img_mask = cv2.remap(img_mask, mapx, mapy, cv2.INTER_NEAREST)
+                    rx, ry, rw, rh = self.parser.roi_undist_dict[camera_id]
+                    img_mask = img_mask[ry : ry + rh, rx : rx + rw]
+                h_img, w_img = image.shape[:2]
+                if img_mask.shape[:2] != (h_img, w_img):
+                    img_mask = cv2.resize(
+                        img_mask, (w_img, h_img), interpolation=cv2.INTER_NEAREST
+                    )
+                img_mask_bool = img_mask > 0
+                mask = (
+                    img_mask_bool
+                    if mask is None
+                    else np.logical_and(mask, img_mask_bool)
+                )
+
         if self.patch_size is not None:
             # Random crop.
             h, w = image.shape[:2]
             x = np.random.randint(0, max(w - self.patch_size, 1))
             y = np.random.randint(0, max(h - self.patch_size, 1))
             image = image[y : y + self.patch_size, x : x + self.patch_size]
+            if mask is not None:
+                mask = mask[y : y + self.patch_size, x : x + self.patch_size]
             K[0, 2] -= x
             K[1, 2] -= y
 
@@ -524,7 +565,7 @@ class Dataset:
             ],  # 0-based contiguous camera index
         }
         if mask is not None:
-            data["mask"] = torch.from_numpy(mask).bool()
+            data["mask"] = torch.from_numpy(np.ascontiguousarray(mask)).bool()
 
         # Add exposure if available for this image
         exposure = self.parser.exposure_values[index]
@@ -535,22 +576,39 @@ class Dataset:
             # projected points to image plane to get depths
             worldtocams = np.linalg.inv(camtoworlds)
             image_name = self.parser.image_names[index]
-            point_indices = self.parser.point_indices[image_name]
-            points_world = self.parser.points[point_indices]
-            points_cam = (worldtocams[:3, :3] @ points_world.T + worldtocams[:3, 3:4]).T
-            points_proj = (K @ points_cam.T).T
-            points = points_proj[:, :2] / points_proj[:, 2:3]  # (M, 2)
-            depths = points_cam[:, 2]  # (M,)
-            # filter out points outside the image
-            selector = (
-                (points[:, 0] >= 0)
-                & (points[:, 0] < image.shape[1])
-                & (points[:, 1] >= 0)
-                & (points[:, 1] < image.shape[0])
-                & (depths > 0)
+            point_indices = self.parser.point_indices.get(
+                image_name, np.empty(0, dtype=np.int32)
             )
-            points = points[selector]
-            depths = depths[selector]
+            if len(point_indices) > 0:
+                points_world = self.parser.points[point_indices]
+                points_cam = (
+                    worldtocams[:3, :3] @ points_world.T + worldtocams[:3, 3:4]
+                ).T
+                points_proj = (K @ points_cam.T).T
+                points = points_proj[:, :2] / points_proj[:, 2:3]  # (M, 2)
+                depths = points_cam[:, 2]  # (M,)
+                # filter out points outside the image
+                h_cur, w_cur = image.shape[:2]
+                selector = (
+                    (points[:, 0] >= 0)
+                    & (points[:, 0] < w_cur)
+                    & (points[:, 1] >= 0)
+                    & (points[:, 1] < h_cur)
+                    & (depths > 0)
+                )
+                points = points[selector]
+                depths = depths[selector]
+                if mask is not None and len(points) > 0:
+                    u0 = np.clip(np.floor(points[:, 0]).astype(np.int64), 0, w_cur - 1)
+                    u1 = np.clip(np.ceil(points[:, 0]).astype(np.int64), 0, w_cur - 1)
+                    v0 = np.clip(np.floor(points[:, 1]).astype(np.int64), 0, h_cur - 1)
+                    v1 = np.clip(np.ceil(points[:, 1]).astype(np.int64), 0, h_cur - 1)
+                    mask_sel = mask[v0, u0] & mask[v0, u1] & mask[v1, u0] & mask[v1, u1]
+                    points = points[mask_sel]
+                    depths = depths[mask_sel]
+            else:
+                points = np.empty((0, 2), dtype=np.float32)
+                depths = np.empty((0,), dtype=np.float32)
             data["points"] = torch.from_numpy(points).float()
             data["depths"] = torch.from_numpy(depths).float()
 
