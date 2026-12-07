@@ -33,9 +33,14 @@ def main(local_rank: int, world_rank, world_size: int, args):
     torch.manual_seed(42)
     device = torch.device("cuda", local_rank)
 
+    if args.ckpt is None:
+        raise ValueError(
+            "--ckpt is required for simple_viewer_2dgs.py (pass one or more .pt checkpoints)."
+        )
+
     means, quats, scales, opacities, sh0, shN = [], [], [], [], [], []
     for ckpt_path in args.ckpt:
-        ckpt = torch.load(ckpt_path, map_location=device)["splats"]
+        ckpt = torch.load(ckpt_path, map_location=device, weights_only=True)["splats"]
         means.append(ckpt["means"])
         quats.append(F.normalize(ckpt["quats"], p=2, dim=-1))
         scales.append(torch.exp(ckpt["scales"]))
@@ -103,8 +108,8 @@ def main(local_rank: int, world_rank, world_size: int, args):
         render_tab_state.rendered_gs_count = (info["radii"] > 0).all(-1).sum().item()
 
         if render_tab_state.render_mode == "depth":
-            # normalize depth to [0, 1]
-            depth = render_median
+            # normalize depth to [0, 1] (slice batch dim [0] -> (H, W, 1))
+            depth = render_median[0, ..., 0:1]
             if render_tab_state.normalize_nearfar:
                 near_plane = render_tab_state.near_plane
                 far_plane = render_tab_state.far_plane
@@ -121,7 +126,7 @@ def main(local_rank: int, world_rank, world_size: int, args):
                 .numpy()
             )
         elif render_tab_state.render_mode == "normal":
-            render_normals = render_normals * 0.5 + 0.5  # normalize to [0, 1]
+            render_normals = (render_normals[0] * 0.5 + 0.5).clamp(0.0, 1.0)
             renders = render_normals.cpu().numpy()
         elif render_tab_state.render_mode == "alpha":
             alpha = render_alphas[0, ..., 0:1]

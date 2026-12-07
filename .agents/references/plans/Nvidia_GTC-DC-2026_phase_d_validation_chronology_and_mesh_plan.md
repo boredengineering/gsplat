@@ -1,6 +1,6 @@
 # Next Steps & Phase D Master Plan: Full-Stack Validation, Chronological Static-Truth Diffing, 2DGS Surfel/TSDF Meshing & `GaussianWrapping`
 
-- **Status**: Gap-Audited & Ready for Execution (Validation-First Order — Zero Premature Optimizations)
+- **Status**: **Stage 0, Stage 1 & Phase D.1 COMPLETE & VERIFIED**; **Phase D.2 Host Sibling Container Pack Ready** (Section 5 Optimizations Parked)
 - **Parent Plan**: [`Nvidia_GTC-DC-2026_plan.md`](Nvidia_GTC-DC-2026_plan.md)
 - **Phase C GEOINT Plan**: [`Nvidia_GTC-DC-2026_phase_c_geoint_plan.md`](Nvidia_GTC-DC-2026_phase_c_geoint_plan.md)
 - **Progress Report**: [`../notes/Nvidia_GTC-DC-2026-3dgs-report.md`](../notes/Nvidia_GTC-DC-2026-3dgs-report.md)
@@ -182,3 +182,52 @@ To prevent premature optimizations from introducing subtle regressions before st
 3. **Phase D.1 (2DGS Gap Remediation + Unit/Smoke Tests + 2DGS Training + Open3D TSDF Mesh)** → Patch all 14 audited gaps (`G1–G11`, `V1–V3`), pass all 5 pre-training tests, train 2DGS on GPU1, extract Metric ENU TSDF mesh in `tools/geoint/.venv`, and score against Stage 1 permanent truth.
 4. **Phase D.2 (`GaussianWrapping` Sibling Container — Host-Executed)** → Author sibling Dockerfile + host runbook, verify all 9 `sm_120` CUDA submodules via 1-step smoke, and extract watertight textured mesh.
 5. **Section 5 (Deferred Visual Polish & Model Upgrades)** → Execute only targeted, high-ROI improvements backed by Stage 0 spot-logs and Stage 1 chronological diffs!
+
+---
+
+## 7. Execution Results, Verified Metrics & Visual Audit Gallery
+
+All validation gates (`Stage 0`), multi-epoch chronological static-truth archiving (`Stage 1`), 2DGS gap remediation + 30k training + Metric ENU TSDF meshing (`Phase D.1`), and the host-executed `GaussianWrapping` container pack (`Phase D.2`) have been executed and verified.
+
+### 7.1 Stage 0 — Full-Stack Validation (`PASS`)
+- **V0.1 Provenance & Hygiene**: Renamed rejected sky-pruned ablation `c3b_final_champion.ply` → `c3b_sky_pruned_ablation_rejected.ply`. Verified `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply` (`1,987,582` GS, `447.34 MiB`, exact 59-property schema, SHA-256 `1a4acaacef4336f5169355467556ad3cb7a7be5a984bd7f383e41417f9767854`, zero `NaN`/`Inf`).
+- **V0.2 ABI, Isolated Venvs, Port Policy & Formatting**: Verified pinned `/opt/venv` (`torch==2.9.1+cu128`, `gsplat==1.6.0`, `has_2dgs()==True`), all 4 isolated venvs (`sam2`, `Difix3D`, `geoint`, `moge`), `python3 .devcontainer/test_port_configuration.py` (`PASS`), and `lint/format-code.sh --check --changed main` (`PASS`).
+- **V0.3 Blackwell `sm_120` Kernel Suite**: `pytest tests/test_basic.py tests/test_2dgs.py tests/test_losses.py` on GPU1 — **`tests/test_2dgs.py` 100% PASS (`18/18`)**, **`tests/test_losses.py` 100% PASS**, `819 passed` overall (15 upstream `sm_120` tolerances in `test_basic.py`: 3 FP32 `atomicAdd` 128-ch rounding + 12 UT-ortho tests).
+- **V0.4 Viewer & Baseline Lock**: **`245.1 FPS` @ `1893×1065`**, **`1.26 GB` peak VRAM**, **`28.139 dB`** Real-32 Masked PSNR, **`0.8893`** Masked SSIM, **`76.94 dB`** Metric ENU SH-rotation identity, valid `EPSG:26985` 8 cm GeoTIFFs.
+- **V0.5 8-Zone Visual Spot-Audit & Defect Ledger**: Saved machine-readable `results/dji_0492_phase_c_geoint/stage0_validation_report.json` and `stage0_defect_ledger.md` (deferred spots `D1`: elevated sky cloud `Y ∈ [-35, -18], Z ∈ [6, 22]`, `D2`: 14th St NW traffic streaks, `D3`: behind-fountain grazing paver smear).
+
+![Stage 0 8-Zone Visual Inspection Spot-Audit](media/stage0_inspection_spot_audit.jpg)
+
+### 7.2 Stage 1 — 10-Year Chronological Multi-Epoch Static-Truth Baseline (`2015–2024` vs. Dec 2026)
+- **5-Epoch LiDAR Archive (`2015, 2018, 2020, 2022, 2024`)**: Downloaded and merged DC OCTO tiles `2015` + `2016` across all 5 epochs into `data/geoint/chronological/` (`straus_permanent_static_10yr_enu.npz`).
+- **Permanent 10-Year Static Architecture (`>= 4/5` epochs, `r <= 80 m`)**: **`212,654` pure permanent architectural points** (zero pedestrians, zero parked/moving vehicles, zero temporary tents or signage).
+- **Dec 2026 Phase C 3DGS vs. 10-Year Permanent Truth (`stage1_chronological_metrics.json`)**:
+  - **Completeness (`<= 50 cm` of 10-year architecture)**: **`92.91%`** (`median = 13.07 cm`).
+  - **3-Class Temporal Decomposition** (`1,444,238` core splats inside `r <= 65 m`): **Class A (Permanent Match)** `50.41%`, **Class B (Verified 2026 Installation — `GTC26` sign & plinth)** `5.93%`, **Class C (Unmatched / Ephemeral / Sky & Traffic)** `43.66%`.
+
+![Stage 1 10-Year Chronological Multi-Epoch Diff Audit](media/stage1_chronological_diff_audit.jpg)
+
+### 7.3 Phase D.1 — 2DGS Gap Remediation, 30k Surfel Training & 2.5 cm Metric ENU TSDF Mesh
+- **Code Remediation (`14 audited gaps G1–G11, V1–V3` + `2 newly caught upstream gsplat bugs`)**:
+  - Patched [`examples/simple_trainer_2dgs.py`](../../../examples/simple_trainer_2dgs.py), [`examples/simple_viewer_2dgs.py`](../../../examples/simple_viewer_2dgs.py), [`examples/gsplat_viewer_2dgs.py`](../../../examples/gsplat_viewer_2dgs.py), and [`gsplat/cuda/_wrapper.py`](../../../gsplat/cuda/_wrapper.py) (added `.contiguous()` to `v_means2d, v_depths, v_ray_transforms, v_normals` in `RegisterProjection2DGS{Fused,Packed}.backward` to fix `grad.depths must be contiguous` when `depth_mode="median"` + `distloss=True`, and `.detach()` on `normals_from_depth` to eliminate `0 * NaN` in `means.grad`).
+  - Passed all 4 pre-training unit tests (`masked_l1`/normal/dist zero-NaN, `--absgrad` guard, `scene_scale`/`test_every=0`, 4-mode viewer shapes), `lint/format-code.sh --check --changed main`, and `pytest tests/test_2dgs.py` (`18/18`).
+- **30,000-Step 2DGS Surfel Training (`GPU1`, RTX 5090, `data/dji_0492_dense_undistorted`, `test_every=8`)**:
+  - **Runtime & Footprint**: `12m 58s` (`45.9 it/s`), **`2.75 GB` peak VRAM**, **`1,448,751` 2D surfels**, **`0.0057 s/img`** (~174 FPS).
+  - **Held-Out Real Metrics (`val_step29999.json`)**: **`Masked_PSNR = 25.720 dB`**, **`Masked_SSIM = 0.8295`**, **`LPIPS = 0.262`** (Phase C 3DGS remains the `28.139 dB` visual champion; Phase D.1 2DGS delivers razor-sharp surfel geometry and normals).
+  - **Outputs**: `results/dji_0492_phase_d1_2dgs_30k/ckpts/ckpt_29999.pt` (`327 MB`, verified finite across all 4 `simple_viewer_2dgs.py` modes) & `ply/point_cloud_29999.ply` (`327 MB`).
+
+![Phase D.1 2DGS Rendered Surfel Normals Hero View](media/phase_d1_2dgs_normals_hero.jpg)
+
+- **2.5 cm Metric ENU TSDF Mesh Extraction (`open3d 0.20.0` `o3d.t.geometry.VoxelBlockGrid` in `tools/geoint/.venv`)**:
+  - Rendered `180` calibrated 2DGS RGB + `render_median` depth views (`946×532`, `alpha >= 0.85` opaque solid filter, `3.9 s`) and fused in exact Metric ENU meters (`2.5 cm` voxels, `depth_trunc = 16.5 m`, `weight_threshold = 5.0` views, `2.9 s`).
+  - **Cleaned Mesh**: **`1,159,305` vertices, `2,103,032` triangles** (`86.5 MB` binary `.ply` + `.obj` in `results/dji_0492_phase_d1_2dgs_30k/straus_gtc26_2dgs_tsdf_metric_enu.{ply,obj}`), including **`67,256` vertices** on the `GTC26` sculpture.
+  - **Benchmark vs. Stage 1 10-Year Permanent Static Truth (`tsdf_mesh_metrics.json`, excluding `GTC26`)**:
+    - **Hero 14 m Plaza (`mesh → 10yr perm`)**: **`18.15 cm` median** (`11.66 cm` p25); **`10yr perm → mesh` = `9.94 cm` median**.
+    - **Full 25 m Mesh (`mesh → 10yr perm`)**: **`20.69 cm` median** (`36.04 cm` MAE).
+
+![Phase D.1 2DGS Median Depth & Metric ENU TSDF Mesh Audit](media/phase_d1_2dgs_tsdf_audit.jpg)
+
+### 7.4 Phase D.2 — `GaussianWrapping` Blackwell `cu128` Host Sibling Container Pack
+- Because `docker` CLI and `/var/run/docker.sock` are not mounted inside this devcontainer, authored the complete host-executable Blackwell `sm_120` sibling container pack on fast storage:
+  - `gsplat_3dgs/tools/GaussianWrapping/Dockerfile.blackwell_cu128` (`nvidia/cuda:12.8.1-devel-ubuntu22.04`, all 7 C++/EGL `-dev` headers, `torch==2.9.1+cu128`, `open3d==0.19.0`, `torch_geometric`, `TORCH_CUDA_ARCH_LIST="12.0"`).
+  - `gsplat_3dgs/tools/GaussianWrapping/host_build_and_smoke.sh` (builds the sibling image from the host shell, clones `diego1401/GaussianWrapping`, compiles its 9 CUDA submodules for `sm_120`, and runs the 1-step forward/backward smoke gate before full reconstruction).

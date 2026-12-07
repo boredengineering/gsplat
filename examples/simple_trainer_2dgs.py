@@ -32,7 +32,14 @@ import tyro
 import viser
 from datasets.colmap import Dataset, Parser
 from datasets.traj import generate_interpolated_path
-from gsplat.losses import depth_l1_loss, l1_loss, ssim_loss
+from gsplat.exporter import export_splats
+from gsplat.losses import (
+    depth_l1_loss,
+    l1_loss,
+    masked_l1,
+    masked_ssim,
+    ssim_loss,
+)
 from torch import Tensor
 from torch.utils.tensorboard import SummaryWriter
 from torchmetrics.image import PeakSignalNoiseRatio, StructuralSimilarityIndexMeasure
@@ -98,6 +105,16 @@ class Config:
     eval_steps: List[int] = field(default_factory=lambda: [7_000, 30_000])
     # Steps to save the model
     save_steps: List[int] = field(default_factory=lambda: [7_000, 30_000])
+    # Save ply files (for 3DGS viewers, scales[:, 2] flattened to log(1e-4))
+    save_ply: bool = False
+    # Steps to save the model as ply
+    ply_steps: List[int] = field(default_factory=lambda: [7_000, 30_000])
+    # Disable video generation during training/eval
+    disable_video: bool = False
+    # Path for trajectory rendering: "interp" or "raw"
+    render_traj_path: Literal["interp", "raw"] = "interp"
+    # Preload training images into CPU RAM for faster DataLoader throughput
+    cache_images: bool = False
 
     # Initialization strategy
     init_type: str = "sfm"
@@ -141,6 +158,8 @@ class Config:
     reset_every: int = 3000
     # Refine GSs every this steps
     refine_every: int = 100
+    # Pause refining GSs for this many steps after resetting opacities
+    pause_refine_after_reset: int = 0
 
     # Use packed mode for rasterization, this leads to less memory usage but slightly slower.
     packed: bool = False
@@ -178,6 +197,8 @@ class Config:
     depth_loss: bool = False
     # Weight for depth loss
     depth_lambda: float = 1e-2
+    # Depth mode for normals_from_depth in rasterization_2dgs ("expected" or "median")
+    depth_mode: Literal["expected", "median"] = "expected"
 
     # Enable normal consistency loss. (Currently for 2DGS only)
     normal_loss: bool = False
@@ -204,12 +225,15 @@ class Config:
     def adjust_steps(self, factor: float):
         self.eval_steps = [int(i * factor) for i in self.eval_steps]
         self.save_steps = [int(i * factor) for i in self.save_steps]
+        self.ply_steps = [int(i * factor) for i in self.ply_steps]
         self.max_steps = int(self.max_steps * factor)
         self.sh_degree_interval = int(self.sh_degree_interval * factor)
         self.refine_start_iter = int(self.refine_start_iter * factor)
         self.refine_stop_iter = int(self.refine_stop_iter * factor)
         self.reset_every = int(self.reset_every * factor)
         self.refine_every = int(self.refine_every * factor)
+        self.normal_start_iter = int(self.normal_start_iter * factor)
+        self.dist_start_iter = int(self.dist_start_iter * factor)
 
 
 def create_splats_with_optimizers(
@@ -274,6 +298,7 @@ def create_splats_with_optimizers(
             [{"params": splats[name], "lr": lr * math.sqrt(batch_size)}],
             eps=1e-15 / math.sqrt(batch_size),
             betas=(1 - batch_size * (1 - 0.9), 1 - batch_size * (1 - 0.999)),
+            **({} if sparse_grad else {"fused": True}),
         )
         for name, _, lr in params
     }
@@ -299,6 +324,16 @@ class Runner:
         os.makedirs(self.stats_dir, exist_ok=True)
         self.render_dir = f"{cfg.result_dir}/renders"
         os.makedirs(self.render_dir, exist_ok=True)
+        self.ply_dir = f"{cfg.result_dir}/ply"
+        os.makedirs(self.ply_dir, exist_ok=True)
+
+        # Guard G1: --absgrad is unsupported with gsplat 2dgs (gradient_2dgs lacks .absgrad)
+        if cfg.model_type == "2dgs" and cfg.absgrad:
+            raise ValueError(
+                "--absgrad is not supported for model_type='2dgs' "
+                "(rasterization_2dgs gradient_2dgs does not populate .absgrad). "
+                "Use default --no-absgrad and tune --grow_grad2d instead."
+            )
 
         # Tensorboard
         self.writer = SummaryWriter(log_dir=f"{cfg.result_dir}/tb")
@@ -316,6 +351,8 @@ class Runner:
             patch_size=cfg.patch_size,
             load_depths=cfg.depth_loss,
         )
+        if cfg.cache_images:
+            self.trainset.preload_images()
         self.valset = Dataset(self.parser, split="val")
         self.scene_scale = self.parser.scene_scale * 1.1 * cfg.global_scale
         print("Scene scale:", self.scene_scale)
@@ -362,12 +399,15 @@ class Runner:
             refine_stop_iter=cfg.refine_stop_iter,
             reset_every=cfg.reset_every,
             refine_every=cfg.refine_every,
+            pause_refine_after_reset=cfg.pause_refine_after_reset,
             absgrad=cfg.absgrad,
             revised_opacity=cfg.revised_opacity,
             key_for_gradient=key_for_gradient,
         )
         self.strategy.check_sanity(self.splats, self.optimizers)
-        self.strategy_state = self.strategy.initialize_state()
+        self.strategy_state = self.strategy.initialize_state(
+            scene_scale=self.scene_scale
+        )
 
         self.pose_optimizers = []
         if cfg.pose_opt:
@@ -608,8 +648,11 @@ class Runner:
                 near_plane=cfg.near_plane,
                 far_plane=cfg.far_plane,
                 image_ids=image_ids,
-                render_mode="RGB+ED" if cfg.depth_loss else "RGB+D",
+                render_mode="RGB+ED"
+                if (cfg.depth_loss or cfg.normal_loss)
+                else "RGB+D",
                 distloss=self.cfg.dist_loss,
+                depth_mode=cfg.depth_mode,
             )
             if renders.shape[-1] == 4:
                 colors, depths = renders[..., 0:3], renders[..., 3:4]
@@ -632,11 +675,14 @@ class Runner:
                 pixels = pixels * masks[..., None]
                 colors = colors * masks[..., None]
 
-            # loss
-            l1loss = l1_loss(colors, pixels).mean()
+            # loss (NaN-safe masked L1 matching simple_trainer.py)
+            if masks is not None:
+                l1loss = masked_l1(colors, pixels, masks[..., None])
+            else:
+                l1loss = l1_loss(colors, pixels).mean()
             ssimloss = ssim_loss(colors.permute(0, 3, 1, 2), pixels.permute(0, 3, 1, 2))
             loss = torch.lerp(l1loss, ssimloss, cfg.ssim_lambda)
-            if cfg.depth_loss:
+            if cfg.depth_loss and points.shape[1] > 0:
                 # query depths from depth map
                 points = torch.stack(
                     [
@@ -655,20 +701,31 @@ class Runner:
                     depths, depths_gt, scene_scale=self.scene_scale
                 )
                 loss += depthloss * cfg.depth_lambda
+            elif cfg.depth_loss:
+                depthloss = colors.new_zeros(())
 
             if cfg.normal_loss:
                 if step > cfg.normal_start_iter:
                     curr_normal_lambda = cfg.normal_lambda
                 else:
                     curr_normal_lambda = 0.0
-                # normal consistency loss
+                # normal consistency loss (detach depth-derived surface normals to avoid
+                # 0/0 norm backward NaNs on flat/empty pixels, masked for dynamic distractors)
                 normals = normals.squeeze(0).permute((2, 0, 1))
-                normals_from_depth *= alphas.squeeze(0).detach()
+                normals_from_depth = (
+                    normals_from_depth.detach() * alphas.squeeze(0).detach()
+                )
                 if len(normals_from_depth.shape) == 4:
                     normals_from_depth = normals_from_depth.squeeze(0)
                 normals_from_depth = normals_from_depth.permute((2, 0, 1))
                 normal_error = (1 - (normals * normals_from_depth).sum(dim=0))[None]
-                normalloss = curr_normal_lambda * normal_error.mean()
+                if masks is not None:
+                    if masks.any():
+                        normalloss = curr_normal_lambda * normal_error[masks].mean()
+                    else:
+                        normalloss = colors.new_zeros(())
+                else:
+                    normalloss = curr_normal_lambda * normal_error.mean()
                 loss += normalloss
 
             if cfg.dist_loss:
@@ -676,7 +733,13 @@ class Runner:
                     curr_dist_lambda = cfg.dist_lambda
                 else:
                     curr_dist_lambda = 0.0
-                distloss = render_distort.mean()
+                if masks is not None:
+                    if masks.any():
+                        distloss = render_distort[..., 0][masks].mean()
+                    else:
+                        distloss = colors.new_zeros(())
+                else:
+                    distloss = render_distort.mean()
                 loss += distloss * curr_dist_lambda
 
             loss.backward()
@@ -774,10 +837,31 @@ class Runner:
                     f"{self.ckpt_dir}/ckpt_{step}.pt",
                 )
 
-            # eval the full set
-            if step in [i - 1 for i in cfg.eval_steps] or step == max_steps - 1:
+            # save ply (flatten surfel z-scale for 3DGS viewers while raw .pt stays exact)
+            if cfg.save_ply and (
+                step in [i - 1 for i in cfg.ply_steps] or step == max_steps - 1
+            ):
+                if cfg.app_opt:
+                    print("Skipping --save_ply when app_opt=True.")
+                else:
+                    flat_scales = self.splats["scales"].detach().clone()
+                    flat_scales[:, 2] = math.log(1e-4)
+                    export_splats(
+                        means=self.splats["means"].detach(),
+                        scales=flat_scales,
+                        quats=self.splats["quats"].detach(),
+                        opacities=self.splats["opacities"].detach(),
+                        sh0=self.splats["sh0"].detach(),
+                        shN=self.splats["shN"].detach(),
+                        format="ply",
+                        save_to=f"{self.ply_dir}/point_cloud_{step}.ply",
+                    )
+
+            # eval the full set (honor cfg.eval_steps strictly so --eval_steps -1 skips eval)
+            if step in [i - 1 for i in cfg.eval_steps]:
                 self.eval(step)
-                self.render_traj(step)
+                if not cfg.disable_video:
+                    self.render_traj(step)
 
             if not cfg.disable_viewer:
                 self.viewer.lock.release()
@@ -795,6 +879,8 @@ class Runner:
     @torch.no_grad()
     def eval(self, step: int):
         """Entry for evaluation."""
+        if len(self.valset) == 0:
+            return
         print("Running evaluation...")
         cfg = self.cfg
         device = self.device
@@ -802,12 +888,19 @@ class Runner:
         valloader = torch.utils.data.DataLoader(
             self.valset, batch_size=1, shuffle=False, num_workers=1
         )
-        ellipse_time = 0
-        metrics = {"psnr": [], "ssim": [], "lpips": []}
+        ellipse_time = 0.0
+        metrics = {
+            "psnr": [],
+            "ssim": [],
+            "lpips": [],
+            "masked_psnr": [],
+            "masked_ssim": [],
+        }
         for i, data in enumerate(valloader):
             camtoworlds = data["camtoworld"].to(device)
             Ks = data["K"].to(device)
-            pixels = data["image"].to(device) / 255.0
+            pixels = data["image"].to(device).float() / 255.0
+            masks = data["mask"].to(device) if "mask" in data else None
             height, width = pixels.shape[1:3]
 
             torch.cuda.synchronize()
@@ -830,6 +923,8 @@ class Runner:
                 near_plane=cfg.near_plane,
                 far_plane=cfg.far_plane,
                 render_mode="RGB+ED",
+                distloss=cfg.dist_loss,
+                depth_mode=cfg.depth_mode,
             )  # [1, H, W, 3]
             colors = torch.clamp(colors, 0.0, 1.0)
             colors = colors[..., :3]  # Take RGB channels
@@ -842,11 +937,10 @@ class Runner:
                 f"{self.render_dir}/val_{i:04d}.png", (canvas * 255).astype(np.uint8)
             )
 
-            # write median depths
-            render_median = (render_median - render_median.min()) / (
-                render_median.max() - render_median.min()
-            )
-            # render_median = render_median.detach().cpu().squeeze(0).unsqueeze(-1).repeat(1, 1, 3).numpy()
+            # write median depths (safe denominator)
+            med_min = render_median.min()
+            med_max = render_median.max()
+            render_median = (render_median - med_min) / (med_max - med_min + 1e-10)
             render_median = (
                 apply_float_colormap(render_median).detach().cpu().squeeze(0).numpy()
             )
@@ -857,17 +951,21 @@ class Runner:
             )
 
             # write normals
-            normals = (normals * 0.5 + 0.5).squeeze(0).cpu().numpy()
+            normals = (normals * 0.5 + 0.5).clamp(0.0, 1.0).squeeze(0).cpu().numpy()
             normals_output = (normals * 255).astype(np.uint8)
             imageio.imwrite(
                 f"{self.render_dir}/val_{i:04d}_normal_{step}.png", normals_output
             )
 
-            # write normals from depth
-            normals_from_depth *= alphas.squeeze(0).detach()
-            normals_from_depth = (normals_from_depth * 0.5 + 0.5).cpu().numpy()
-            normals_from_depth = (normals_from_depth - np.min(normals_from_depth)) / (
-                np.max(normals_from_depth) - np.min(normals_from_depth)
+            # write normals from depth (safe denominator)
+            normals_from_depth = normals_from_depth * alphas.squeeze(0).detach()
+            normals_from_depth = (
+                (normals_from_depth * 0.5 + 0.5).clamp(0.0, 1.0).cpu().numpy()
+            )
+            nfd_min = np.min(normals_from_depth)
+            nfd_max = np.max(normals_from_depth)
+            normals_from_depth = (normals_from_depth - nfd_min) / (
+                nfd_max - nfd_min + 1e-10
             )
             normals_from_depth_output = (normals_from_depth * 255).astype(np.uint8)
             if len(normals_from_depth_output.shape) == 4:
@@ -877,12 +975,11 @@ class Runner:
                 normals_from_depth_output,
             )
 
-            # write distortions
-
+            # write distortions (safe denominator even when distloss=False)
             render_dist = render_distort
             dist_max = torch.max(render_dist)
             dist_min = torch.min(render_dist)
-            render_dist = (render_dist - dist_min) / (dist_max - dist_min)
+            render_dist = (render_dist - dist_min) / (dist_max - dist_min + 1e-10)
             render_dist = (
                 apply_float_colormap(render_dist).detach().cpu().squeeze(0).numpy()
             )
@@ -891,23 +988,34 @@ class Runner:
                 (render_dist * 255).astype(np.uint8),
             )
 
-            pixels = pixels.permute(0, 3, 1, 2)  # [1, 3, H, W]
-            colors = colors.permute(0, 3, 1, 2)  # [1, 3, H, W]
-            metrics["psnr"].append(self.psnr(colors, pixels))
-            metrics["ssim"].append(self.ssim(colors, pixels))
-            metrics["lpips"].append(self.lpips(colors, pixels))
+            pixels_p = pixels.permute(0, 3, 1, 2)  # [1, 3, H, W]
+            colors_p = colors.permute(0, 3, 1, 2)  # [1, 3, H, W]
+            metrics["psnr"].append(self.psnr(colors_p, pixels_p))
+            metrics["ssim"].append(self.ssim(colors_p, pixels_p))
+            metrics["lpips"].append(self.lpips(colors_p, pixels_p))
+            if masks is not None and masks.any():
+                mse_m = ((colors - pixels) ** 2)[masks].mean().clamp(min=1e-10)
+                metrics["masked_psnr"].append(-10.0 * torch.log10(mse_m))
+                # 5px eroded mask for 11x11 SSIM window
+                eroded = (
+                    1.0
+                    - F.max_pool2d(
+                        1.0 - masks.float().unsqueeze(1),
+                        kernel_size=11,
+                        stride=1,
+                        padding=5,
+                    )
+                ) > 0.5
+                if eroded.any():
+                    metrics["masked_ssim"].append(
+                        1.0 - masked_ssim(colors_p, pixels_p, eroded)
+                    )
 
         ellipse_time /= len(valloader)
 
         psnr = torch.stack(metrics["psnr"]).mean()
         ssim = torch.stack(metrics["ssim"]).mean()
         lpips = torch.stack(metrics["lpips"]).mean()
-        print(
-            f"PSNR: {psnr.item():.3f}, SSIM: {ssim.item():.4f}, LPIPS: {lpips.item():.3f} "
-            f"Time: {ellipse_time:.3f}s/image "
-            f"Number of GS: {len(self.splats['means'])}"
-        )
-        # save stats as json
         stats = {
             "psnr": psnr.item(),
             "ssim": ssim.item(),
@@ -915,9 +1023,21 @@ class Runner:
             "ellipse_time": ellipse_time,
             "num_GS": len(self.splats["means"]),
         }
+        msg = f"PSNR: {psnr.item():.3f}, SSIM: {ssim.item():.4f}, LPIPS: {lpips.item():.3f} "
+        if metrics["masked_psnr"]:
+            m_psnr = torch.stack(metrics["masked_psnr"]).mean().item()
+            stats["masked_psnr"] = m_psnr
+            msg += f"Masked_PSNR: {m_psnr:.3f}, "
+        if metrics["masked_ssim"]:
+            m_ssim = torch.stack(metrics["masked_ssim"]).mean().item()
+            stats["masked_ssim"] = m_ssim
+            msg += f"Masked_SSIM: {m_ssim:.4f}, "
+        print(
+            f"{msg}Time: {ellipse_time:.3f}s/image "
+            f"Number of GS: {len(self.splats['means'])}"
+        )
         with open(f"{self.stats_dir}/val_step{step:04d}.json", "w") as f:
             json.dump(stats, f)
-        # save stats to tensorboard
         for k, v in stats.items():
             self.writer.add_scalar(f"val/{k}", v, step)
         self.writer.flush()
@@ -930,14 +1050,17 @@ class Runner:
         device = self.device
 
         camtoworlds = self.parser.camtoworlds[5:-5]
-        camtoworlds = generate_interpolated_path(camtoworlds, 1)  # [N, 3, 4]
-        camtoworlds = np.concatenate(
-            [
-                camtoworlds,
-                np.repeat(np.array([[[0.0, 0.0, 0.0, 1.0]]]), len(camtoworlds), axis=0),
-            ],
-            axis=1,
-        )  # [N, 4, 4]
+        if cfg.render_traj_path == "interp":
+            camtoworlds = generate_interpolated_path(camtoworlds, 1)  # [N, 3, 4]
+            camtoworlds = np.concatenate(
+                [
+                    camtoworlds,
+                    np.repeat(
+                        np.array([[[0.0, 0.0, 0.0, 1.0]]]), len(camtoworlds), axis=0
+                    ),
+                ],
+                axis=1,
+            )  # [N, 4, 4]
 
         camtoworlds = torch.from_numpy(camtoworlds).float().to(device)
         K = torch.from_numpy(list(self.parser.Ks_dict.values())[0]).float().to(device)
@@ -955,13 +1078,14 @@ class Runner:
                 near_plane=cfg.near_plane,
                 far_plane=cfg.far_plane,
                 render_mode="RGB+ED",
+                depth_mode=cfg.depth_mode,
             )  # [1, H, W, 4]
             colors = torch.clamp(renders[0, ..., 0:3], 0.0, 1.0)  # [H, W, 3]
             depths = renders[0, ..., 3:4]  # [H, W, 1]
-            depths = (depths - depths.min()) / (depths.max() - depths.min())
+            depths = (depths - depths.min()) / (depths.max() - depths.min() + 1e-10)
 
             surf_normals = (surf_normals - surf_normals.min()) / (
-                surf_normals.max() - surf_normals.min()
+                surf_normals.max() - surf_normals.min() + 1e-10
             )
 
             # write images
@@ -1023,8 +1147,8 @@ class Runner:
         render_tab_state.rendered_gs_count = (info["radii"] > 0).all(-1).sum().item()
 
         if render_tab_state.render_mode == "depth":
-            # normalize depth to [0, 1]
-            depth = render_median
+            # normalize depth to [0, 1] (slice batch dim [0] -> (H, W, 1))
+            depth = render_median[0, ..., 0:1]
             if render_tab_state.normalize_nearfar:
                 near_plane = render_tab_state.near_plane
                 far_plane = render_tab_state.far_plane
@@ -1041,7 +1165,7 @@ class Runner:
                 .numpy()
             )
         elif render_tab_state.render_mode == "normal":
-            render_normals = render_normals * 0.5 + 0.5  # normalize to [0, 1]
+            render_normals = (render_normals[0] * 0.5 + 0.5).clamp(0.0, 1.0)
             renders = render_normals.cpu().numpy()
         elif render_tab_state.render_mode == "alpha":
             alpha = render_alphas[0, ..., 0:1]
@@ -1059,11 +1183,12 @@ def main(cfg: Config):
 
     if cfg.ckpt is not None:
         # run eval only
-        ckpt = torch.load(cfg.ckpt, map_location=runner.device)
+        ckpt = torch.load(cfg.ckpt, map_location=runner.device, weights_only=True)
         for k in runner.splats.keys():
             runner.splats[k].data = ckpt["splats"][k]
         runner.eval(step=ckpt["step"])
-        runner.render_traj(step=ckpt["step"])
+        if not cfg.disable_video:
+            runner.render_traj(step=ckpt["step"])
     else:
         runner.train()
 
