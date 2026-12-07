@@ -2,8 +2,8 @@
 
 - **Date**: `2026-12-07`
 - **Hardware Observed**:
-  - **GPU 0**: NVIDIA RTX PRO 6000 Blackwell (~96 GB VRAM, 600 W TDP, `sm_120`)
-  - **GPU 1**: NVIDIA GeForce RTX 5090 (~32 GB VRAM, 575 W TDP, `sm_120`)
+  - **GPU 0**: NVIDIA RTX PRO 6000 Blackwell (~96 GB VRAM, 600 W TDP, `sm_120`, driving host display `Disp.A: On`)
+  - **GPU 1**: NVIDIA GeForce RTX 5090 (~32 GB VRAM, 575 W TDP, `sm_120`, headless `Disp.A: Off` — **configured container default** via `CUDA_DEVICE_ORDER=PCI_BUS_ID` and `CUDA_VISIBLE_DEVICES=1` in [`.devcontainer/devcontainer.json`](../../../.devcontainer/devcontainer.json))
   - **Interconnect (`nvidia-smi topo -m`)**: `PHB` (PCIe traversing the CPU host bridge; no NVLink)
 - **Related Repo Files**:
   - [`gsplat/distributed.py`](../../../gsplat/distributed.py)
@@ -75,12 +75,43 @@ Enforced in [`gsplat/cuda/csrc/Rendering.cpp`](../../../gsplat/cuda/csrc/Renderi
 
 ---
 
-## 3. Decision Guide
+## 3. Empirical Benchmark Results (This Workstation)
 
-- **Default to Single-GPU (or 2× Parallel Single-GPU Jobs)** for:
-  - Standard scenes (<1–2M Gaussians), ablations, multi-scene benchmarks, or parameter sweeps.
-  - Any workflow needing 3DGUT (`--with_ut`/`--with_eval3d`), distorted cameras, PPISP/bilateral-grid post-processing, `absgrad`, live `viser` viewing, or direct `--save_ply`.
-  - Very large scenes (>64 GB VRAM) — run on GPU 0 (96 GB) alone.
-- **Use 2-GPU Distributed (`CUDA_VISIBLE_DEVICES=0,1 --packed --steps_scaler 0.5`)** when:
-  - You need faster wall-clock iteration on a **single**, compute-heavy **pinhole** 3DGS scene (high resolution / many views / millions of splats) whose per-rank memory fits comfortably within the 32 GB ceiling of GPU 1.
-  - *(Open follow-up: run a controlled 1-GPU vs. 2-GPU wall-clock and PSNR benchmark on a high-res scene, and check whether NCCL P2P over `PHB` between RTX PRO 6000 and RTX 5090 works cleanly or needs `NCCL_P2P_DISABLE=1`.)*
+Measured on `data/360_v2/garden` (`--data_factor 4`, `--cache_images`, 7k-equivalent camera views, ~2.6M total Gaussians):
+
+| Configuration | Hardware / Transport | Train Time (`ellipse_time`) | Eval Frame Time | Peak VRAM / GPU | Total GS | PSNR / SSIM / LPIPS |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| **1-GPU (`bench_garden_default_7k`)** | GPU 0 (`RTX PRO 6000`) | **62.8 s** | **3.75 ms** | 3.91 GB | 2.60M | `26.24` / `0.813` / `0.146` |
+| **1-GPU (`bench_garden_5090_7k`)** | GPU 1 (`RTX 5090`) | **67.2 s** | **3.53 ms** | 3.89 GB | 2.59M | `26.21` / `0.813` / `0.147` |
+| **2-GPU Distributed (`bench_garden_2gpu_7keq`)** | GPU 0 + GPU 1 (`--steps_scaler 0.5 --packed`) | **91.6 s** (**1.46× slower**) | **20.5 ms** (**5.5× slower**) | 1.95 / 2.01 GB | 2.60M (1.28M + 1.32M) | `26.20` / `0.812` / `0.147` |
+
+### Root Cause of the 2-GPU Slowdown (NCCL Probe)
+
+Running `NCCL_DEBUG=INFO` with `torch.distributed.all_to_all_single` across GPU 0 and GPU 1 confirmed:
+
+```text
+NCCL INFO P2P is disabled between connected GPUs 0 and 1.
+NCCL INFO Channel 00 : 0[0] -> 1[1] via SHM/direct/direct
+```
+
+| Transfer Size | `all_to_all_single` Latency | Effective Bandwidth |
+| :---: | :---: | :---: |
+| 4 MB | `1.21 ms` | `3.31 GB/s` |
+| 16 MB | `4.66 ms` | `3.43 GB/s` |
+| 64 MB | `18.67 ms` | `3.43 GB/s` |
+
+Because direct GPU-to-GPU P2P is disabled between the RTX PRO 6000 and GeForce RTX 5090, NCCL routes every forward and backward `all_to_all` through host shared memory (`SHM`) at **~3.4 GB/s**. On Blackwell GPUs where a single rasterization step only takes ~9 ms of compute, ~17–20 ms of per-step SHM communication overhead makes 2-GPU distributed training **slower** than running on GPU 0 alone — even with `--packed` and `--steps_scaler 0.5`.
+
+---
+
+## 4. Decision Guide
+
+- **Do NOT use 2-GPU distributed training for speed on this workstation**: With P2P disabled (`3.4 GB/s` SHM), distributed 3DGS is ~1.46× slower than GPU 0 alone and halves effective memory headroom to `2 × 32 GB = 64 GB` (vs. 96 GB on GPU 0).
+- **Use Both GPUs via Independent Parallel Jobs (~2× real throughput)**:
+  - GPU 0 (`62.8 s`) and GPU 1 (`67.2 s`) have nearly identical compute speed (~7% apart).
+  - Run two scenes, two strategies (`default` vs. `mcmc`), or two post-processing/hyperparameter sweeps concurrently (`CUDA_VISIBLE_DEVICES=0` + `CUDA_VISIBLE_DEVICES=1`) with zero NCCL overhead and full feature support (3DGUT, PPISP, `bilateral_grid`, `absgrad`, `--save_ply`).
+  - For very large multi-part captures, spatially split the scene into overlapping chunks, train one chunk per GPU independently, and merge `.ply` outputs.
+- **Speed up a Single-Scene Run on 1 Blackwell GPU**:
+  - Control Gaussian count with `mcmc --strategy.cap-max` (e.g., 1M–2M splats instead of letting `default` grow to 5M+ splats, where 30k steps on `garden` took `581.6 s`).
+  - Use `--cache_images` and keep single-GPU native execution on GPU 0 (96 GB) or GPU 1 (32 GB).
+
