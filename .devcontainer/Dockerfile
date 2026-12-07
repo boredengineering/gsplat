@@ -14,6 +14,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PATH="/opt/venv/bin:/usr/local/cuda/bin:/root/.local/bin:${PATH}" \
     LD_LIBRARY_PATH="/usr/local/cuda/lib64:${LD_LIBRARY_PATH}" \
     TORCH_CUDA_ARCH_LIST="12.0" \
+    CUDA_ARCHITECTURES="120" \
     MAX_JOBS=8 \
     PYTORCH_NVCC="ccache /usr/local/cuda/bin/nvcc" \
     CXX="ccache g++" \
@@ -103,6 +104,11 @@ RUN printf "torch==2.9.1+cu128\ntorchvision==0.24.1+cu128\n" > /tmp/torch-constr
         --index-strategy unsafe-best-match \
         -c /tmp/torch-constraints.txt \
         -r /tmp/gsplat-deps/examples/requirements.txt && \
+    # Override pinned fused-bilagrid (49f0ef06 lacks sm_120 fallback during GPU-less docker build)
+    # with upstream commit 3bd774b6 which adds -gencode=arch=compute_120,code=sm_120.
+    uv pip install --python /opt/venv/bin/python \
+        --no-build-isolation --no-deps --reinstall \
+        "git+https://github.com/harry7557558/fused-bilagrid@3bd774b644c3194225a5a0ddf46157092511ba3d" && \
     BUILD_NO_CUDA=1 uv pip install --python /opt/venv/bin/python \
         --no-build-isolation \
         --extra-index-url https://download.pytorch.org/whl/cu128 \
@@ -116,7 +122,11 @@ RUN printf "torch==2.9.1+cu128\ntorchvision==0.24.1+cu128\n" > /tmp/torch-constr
         uv pip install --python /opt/venv/bin/python --reinstall opencv-python-headless; \
     fi && \
     rm -rf /tmp/gsplat-deps /tmp/torch-constraints.txt && \
-    python -c "import torch, fused_ssim, fused_bilagrid, ppisp, pycolmap, viser, nerfview, cv2, pytest, black, cupy, nerfacc, plas; assert torch.__version__.startswith('2.9.1+cu128'), torch.__version__; print('Layer 3 ABI check passed:', torch.__version__)"
+    python -c "import torch, fused_ssim, fused_bilagrid, ppisp, pycolmap, viser, nerfview, cv2, pytest, black, cupy, nerfacc, plas; assert torch.__version__.startswith('2.9.1+cu128'), torch.__version__; print('Layer 3 ABI check passed:', torch.__version__)" && \
+    for so in /opt/venv/lib/python3.11/site-packages/fused_ssim_cuda*.so /opt/venv/lib/python3.11/site-packages/fused_bilagrid_cuda*.so /opt/venv/lib/python3.11/site-packages/ppisp_cuda*.so; do \
+        cuobjdump --list-elf "$so" | grep -q "sm_120" || { echo "FATAL: missing sm_120 cubin in $so" >&2; exit 1; }; \
+    done && \
+    echo "Layer 3 sm_120 cubin check passed"
 
 # Layer 4: Autonomous Terminal AI Agents & MCP Servers
 # Removed `|| true` on Antigravity so build fails loudly if `agy` does not install.
@@ -137,9 +147,9 @@ RUN npm install -g \
     rm -rf /var/lib/apt/lists/*
 
 # Layer 5: Standard Mount Points & Vulkan ICD (aligned with devcontainer.json)
-RUN mkdir -p /datasets /media/3dgs /models /eval /outputs /tmp/matplotlib \
+RUN mkdir -p /datasets /media/3dgs /models /eval /outputs /mnt/models_fast /tmp/matplotlib \
         /root/.cache/torch_extensions /root/.cache/torch /root/.cache/ccache /workspaces && \
-    chmod -R 777 /datasets /media/3dgs /models /eval /outputs /tmp/matplotlib /workspaces && \
+    chmod -R 777 /datasets /media/3dgs /models /eval /outputs /mnt/models_fast /tmp/matplotlib /workspaces && \
     mkdir -p /etc/vulkan/icd.d && \
     echo '{"file_format_version": "1.0.0", "ICD": {"library_path": "libGLX_nvidia.so.0", "api_version": "1.3"}}' > /etc/vulkan/icd.d/nvidia_icd.json
 

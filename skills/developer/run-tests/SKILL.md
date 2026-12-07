@@ -29,6 +29,7 @@ Fast CPU-only checks that mirror CI formatting and host-network guardrails:
 python3 .devcontainer/test_port_configuration.py
 lint/format-code.sh --check --changed main
 ```
+Note: `lint/format-code.sh --check --changed main` only checks git-tracked modified files; if you added new untracked Python scripts, also run `black --check <new_file.py>` before staging.
 
 ### Phase 1: Targeted Unit & Packaging Checks (`unit`)
 Run focused tests matching the files you modified (for example, packaging, math, dataset, or strategy tests):

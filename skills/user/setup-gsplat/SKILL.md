@@ -18,12 +18,12 @@ Before running mutations, inspect:
 
 ## Read-Only Preflight
 
-Check hardware, toolchain, ABI, editable package origin, and symlink health without mutating tracked files:
+Check hardware, toolchain, ABI, editable package origin, and `sm_120` CUDA kernel execution (not just CPU imports!) without mutating tracked files:
 ```bash
 nvidia-smi --query-gpu=index,name,driver_version,memory.total --format=csv,noheader || true
 nvcc --version | tail -n 1 || true
 python3 .devcontainer/test_port_configuration.py
-(cd / && python -c "import importlib.util, os, torch, fused_ssim, fused_bilagrid, ppisp, pycolmap, cv2, pytest; spec = importlib.util.find_spec('gsplat'); print('torch:', torch.__version__, 'cuda:', torch.cuda.is_available(), 'gsplat_origin:', spec.origin if spec else None)")
+(cd / && CUDA_LAUNCH_BLOCKING=1 python -c "import importlib.util, torch, fused_ssim, fused_bilagrid, ppisp, pycolmap, cv2, pytest; from gsplat.losses import ssim_loss; spec = importlib.util.find_spec('gsplat'); print('torch:', torch.__version__, 'cuda:', torch.cuda.is_available(), 'gsplat_origin:', spec.origin if spec else None); dev='cuda:0'; a=torch.rand(1,3,64,64,device=dev,requires_grad=True); b=torch.rand(1,3,64,64,device=dev); ssim_loss(a,b).backward(); bg=fused_bilagrid.BilateralGrid(1,16,16,8).to(dev); fused_bilagrid.slice(bg, torch.rand(1,32,32,2,device=dev), torch.rand(1,32,32,3,device=dev), torch.zeros(1,dtype=torch.long,device=dev))['rgb'].sum().backward(); torch.cuda.synchronize(); print('sm_120 CUDA smoke check: OK')")
 ```
 
 Check symlink health and local mounts:

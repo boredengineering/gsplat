@@ -97,11 +97,11 @@ mcp_servers = {
     },
 }
 
-for cfg_path in [
-    home / ".gemini/config/mcp_config.json",
-    target / ".vscode/mcp.json",
-    target / ".cursor/mcp.json",
-    home / ".claude.json",
+for cfg_path, root_key in [
+    (home / ".gemini/config/mcp_config.json", "mcpServers"),
+    (target / ".vscode/mcp.json", "servers"),
+    (target / ".cursor/mcp.json", "mcpServers"),
+    (home / ".claude.json", "mcpServers"),
 ]:
     cfg_path.parent.mkdir(parents=True, exist_ok=True)
     old_text = cfg_path.read_text(encoding="utf-8") if cfg_path.exists() else ""
@@ -113,10 +113,12 @@ for cfg_path in [
             existing = {}
     if not isinstance(existing, dict):
         existing = {}
-    servers = existing.setdefault("mcpServers", {})
+    if root_key == "servers" and "mcpServers" in existing and "servers" not in existing:
+        existing["servers"] = existing.pop("mcpServers")
+    servers = existing.setdefault(root_key, {})
     if not isinstance(servers, dict):
         servers = {}
-        existing["mcpServers"] = servers
+        existing[root_key] = servers
     servers.update(mcp_servers)
     new_text = json.dumps(existing, indent=2) + "\n"
     if new_text != old_text:
