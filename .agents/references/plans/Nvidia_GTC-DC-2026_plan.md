@@ -1,7 +1,7 @@
 # Plan: NVIDIA GTC DC 2026 Sign — 5-Stage 3DGS Pipeline (GPU1 / RTX 5090) & `GaussianWrapping` Readiness
 
 - **Project**: 3D Gaussian Splatting reconstruction of the **NVIDIA GTC DC 2026** sign
-- **Status**: Phase A Complete (Stages 1–5 + A.1–A.5 Verified & Delivered; See [`../notes/Nvidia_GTC-DC-2026-3dgs-report.md`](../notes/Nvidia_GTC-DC-2026-3dgs-report.md)); Ready for Phase B (`Difix3D+`) / Phase C (GEOINT)
+- **Status**: Phase A & Phase B (`Difix3D+`) Complete & Delivered (See [`../notes/Nvidia_GTC-DC-2026-3dgs-report.md`](../notes/Nvidia_GTC-DC-2026-3dgs-report.md)); Ready for Phase C (GEOINT: Depth Anything V2 + USGS 3DEP DC LiDAR) / Phase D (`2DGS` / `GaussianWrapping`)
 - **Target GPU**: **`GPU1` (`CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1`) — NVIDIA GeForce RTX 5090 (32 GB, `sm_120`)**
 - **Input Footage**: `media_3dgs/DJI_20261203140438_0492_D.MP4` (DJI Osmo Pocket 3; 6 streams: Stream `0:v:0` is 1920×1080 HEVC Main 10 `yuv420p10le`, `color_range=tv`, `bt709`, 59.94 fps, 177.68 s / 10,650 frames, 37.6 Mbps; Stream `0:5` is a 1280×720 MJPEG `attached_pic` thumbnail)
 - **Working Storage (Most Free Space)**: Fast NVMe via repo-root symlinks `data/` and `results/` (`gsplat_3dgs` → `/mnt/models_fast/gsplat`, **2.5 TB free**, 32% used), plus `TMPDIR=/mnt/models_fast/gsplat/tmp`
@@ -257,7 +257,7 @@ Visual inspection of v1 (`943,224` Gaussians, `1.48 GB` peak VRAM, `PSNR 22.90 d
 | Pillar | Leading SOTA Techniques | What It Solves for `GTC26` | Feasibility in This Setup |
 | :--- | :--- | :--- | :--- |
 | **In-the-Wild Distractor Removal** | **SAM 2 / Grounded-SAM-2**, **SpotLessSplats** (semantic + robust residual masking), **WildGaussians** (DINO uncertainty + appearance), **DeSplat** (static/transient splat decomposition) | Removes pedestrians, strollers, moving cars/buses, and cast shadows cleanly without creating holes on static bronze statues or parked buses. | **Immediate (Phase A)** using built-in `torchvision 0.24.1` (`maskrcnn_resnet50_fpn_v2` + `deeplabv3_resnet101`) **gated by v1-render inconsistency** + residual distractor refinement (SpotLessSplats-lite). |
-| **World Models & Diffusion Repair** | **NVIDIA Difix3D+** (CVPR 2025 Oral; 1-step diffusion Render→Repair→Retrain), **3DGS-Enhancer** (video diffusion trajectory consistency), **GenFusion / GSFix3D**, **NVIDIA Cosmos Predict (NuRec Fixer)** | Repairs occluded patches left by masked pedestrians and sharpens elevated/grazing novel views beyond the handheld capture ring. | **Near-Term (Phase B)** via `nv-tlabs/Difix3D` inference in an isolated `cu128` venv (`gsplat_3dgs/tools/Difix3D/.venv`) using native PyTorch 2.9 SDPA (**no `xformers`** on Blackwell `sm_120`), feeding repaired views back into this repo's `simple_trainer.py`. |
+| **World Models & Diffusion Repair** | **NVIDIA Difix3D+** (CVPR 2025 Oral; 1-step diffusion Render→Repair→Retrain), **FreeFix** (2026; fine-tuning-free Flux/SDXL + Fisher confidence mask), **GSFixer / 3DGS-Enhancer / GenFusion** (reference-guided video diffusion), **Splatent** (CVPR 2026) & **RI3D** (ICCV 2025), **NVIDIA GEN3C / Lyra 1.0–2.0** (3D-cache video world models), **StreetCrafter** (LiDAR-guided video diffusion) | Repairs occluded patches left by masked pedestrians, locks well-observed text (`GTC26` / granite inscription) via Fisher confidence masks, and generates multi-view-consistent elevated/aerial flyovers beyond the handheld capture ring. | **Tiered (Phase B)**: **B.1** `Difix3D+` (`nvidia/difix_ref`, already cached) on GPU1 (RTX 5090); **B.2** `FreeFix` (Fisher-masked Flux/SDXL) if text/detail lock is needed; **B.3** `GSFixer` / `NVIDIA GEN3C` on **GPU0 (RTX PRO 6000 96 GB)** for elevated orbits; `StreetCrafter` after Phase C.2 LiDAR fusion. |
 | **Geospatial Intelligence (GEOINT) & Multi-Source Fusion** | **USGS 3DEP / DC OCTO QL1/QL0 LiDAR** + **OSM / 3D Building Footprints**, **Horizon-GS** / **CityGaussian** (aerial-ground LoD fusion), **Structured-Li-GS**, **Depth Anything V2 / Depth Pro / MoGe** (scale-aligned monocular depth), **MASt3R / VGGT** (dense geometry init), **OGC 3D Tiles (`KHR_gaussian_splatting`)** | Anchors metric scale (meters) & WGS84 georeferencing at the **Oscar Straus Memorial** (`38.8938362° N, 77.0316168° W`, OSM `way/553142979`), supervises textureless green acrylic / water / pavement, fills top-down roof/plaza geometry, and enables GIS/Omniverse streaming. | **Modular (Phase C)**: Monocular depth priors (`gsplat/losses.py` already ships `pearson_depth_loss`) run in an isolated venv; public DC LiDAR + Sim(3) registration uses `laspy[lazrs]`, `pyproj` (`GEOID18`), `open3d`, `shapely` in an isolated geospatial venv. |
 | **Surface-Aligned Geometry & Meshing** | **`gsplat` 2DGS** ([`examples/simple_trainer_2dgs.py`](../../../examples/simple_trainer_2dgs.py)), **GaussianWrapping** (*From Blobs to Spokes*, ECCV 2026) | Flatter specular faces on the green `GTC26` letters (`2DGS`) or watertight textured triangle meshes (`GaussianWrapping`) for Blender / Isaac Sim / Unreal. | **2DGS: Near-Term** (requires targeted masking/eval fixes in `simple_trainer_2dgs.py`, `.pt`/2DGS-viewer only); **GaussianWrapping: Phase D.2** (dedicated sibling container). |
 
@@ -355,20 +355,39 @@ python examples/simple_trainer.py default \
 
 ---
 
-### Phase B: World-Model / Single-Step Diffusion View Repair (`Difix3D+` Render → Repair → Retrain)
+### Phase B: Tiered World-Model & Diffusion View Repair (Render → Repair → Retrain)
 
-**Goal**: Fill remaining occluded patches (e.g., areas behind stationary pedestrians) and sharpen novel/elevated viewpoints outside the handheld camera orbit without sacrificing 3DGS real-time rendering speed.
+**Goal**: Fill remaining occluded patches (e.g., areas behind stationary pedestrians) and sharpen novel/elevated viewpoints outside the handheld camera orbit without sacrificing 3DGS real-time rendering speed or distorting crisp lettering (`GTC26` / `MEMORY OF OSCAR S. STRAUS`).
 
-#### Architecture & Isolation (Decoupled — Zero Impact on `/opt/venv`)
-- **Tool**: NVIDIA **`Difix3D+`** (`https://github.com/nv-tlabs/Difix3D`, CVPR 2025 Oral).
-- **Decoupled Architecture (Avoids `gsplat` Version Skew & `xformers` Blackwell Failure)**:
-  - Create an **inference-only** isolated `uv` venv on the 2.5 TB NVMe (`gsplat_3dgs/tools/Difix3D/.venv`) with `torch==2.9.1+cu128`, `diffusers`, `transformers`, `accelerate`, `huggingface_hub` — **do NOT install `xformers`** (use PyTorch 2.9 native SDPA `AttnProcessor2_0`, which runs natively on Blackwell `sm_120`). Redirect `HF_HOME`, `UV_CACHE_DIR`, `PIP_CACHE_DIR`, `TMPDIR` onto `/mnt/models_fast/gsplat/`.
+Rather than relying on a single fixer for every failure mode, Phase B uses a **3-tier escalation ladder** matched to our dual-GPU workstation (**GPU1 RTX 5090 32 GB** for fast single-step / image diffusion; **GPU0 RTX PRO 6000 96 GB** for heavy video-diffusion world models):
+
+#### Track B.1 (Primary — Fast, Weights Already Cached): NVIDIA `Difix3D+`
+- **Tool**: NVIDIA **`Difix3D+`** (`https://github.com/nv-tlabs/Difix3D`, CVPR 2025 Oral) using cached `nvidia/difix_ref` (and `nvidia/difix`) in `/mnt/models_fast/gsplat/cache/hf`.
+- **Decoupled Architecture (Zero Impact on `/opt/venv`; Avoids `xformers` Blackwell Failure)**:
+  - Create an **inference-only** isolated `uv` venv on the 2.5 TB NVMe (`gsplat_3dgs/tools/Difix3D/.venv`) with `torch==2.9.1+cu128`, `diffusers`, `transformers`, `accelerate`, `huggingface_hub` — **do NOT install `xformers`** (use PyTorch 2.9 native SDPA `AttnProcessor2_0`, native on Blackwell `sm_120`). Redirect `HF_HOME`, `UV_CACHE_DIR`, `PIP_CACHE_DIR`, `TMPDIR` onto `/mnt/models_fast/gsplat/`.
   - Keep all 3DGS rendering and retraining inside **this repo's** `/opt/venv` + [`examples/simple_trainer.py`](../../../examples/simple_trainer.py) (avoiding upstream `simple_trainer_difix3d.py`'s older `gsplat` API & `--no-normalize-world-space` skew).
 - **Workflow (Render → Pad/Repair/Unpad → Retrain on GPU1, RTX 5090 32 GB)**:
-  1. Render perturbed/novel views (elevated orbit, tighter passes around `GTC26`, views targeting masked-pedestrian patches) from the Phase A v2 checkpoint.
-  2. **Pad `1892×1065` odd dimensions to multiples of `64`** (`1920×1088`) before passing to `DifixPipeline` (SD-Turbo VAE requires multiples of 8/64), then **unpad back to exact `1892×1065`** to preserve pixel alignment.
-  3. Run single-step `Difix` conditioned on the nearest clean training views and distill repaired pseudo-views back into the 3DGS model with lower loss weight than real ground-truth views.
-- **Guardrail**: Inspect `GTC26` lettering and granite inscription `MEMORY OF OSCAR S. STRAUS` before/after distillation to confirm zero generative text distortion.
+  1. Render perturbed/novel views (moderate elevation shift, tighter passes around `GTC26`, views targeting masked-pedestrian patches) from the Phase A champion checkpoint.
+  2. **Pad odd dimensions to multiples of `64`** (e.g., `1892×1065` → `1920×1088`) before passing to `DifixPipeline` (SD-Turbo VAE requires multiples of 8/64), then **unpad back to exact native resolution** to preserve pixel alignment.
+  3. Run single-step `Difix` (`~100 ms/view`) conditioned on the nearest clean training views and distill repaired pseudo-views back into the 3DGS model with lower loss weight (`0.2–0.3×`) than real ground-truth views.
+
+#### Track B.2 (Precision Escalation — Zero Text/Detail Drift): `FreeFix` (Fisher-Masked Flux / SDXL)
+- **When to escalate from B.1 → B.2**: If `Difix3D+` slightly softens or warps crisp scene text (`GTC26` edges, carved `MEMORY OF OSCAR S. STRAUS` granite lettering, bronze statue details) because single-step SD-Turbo edits the whole frame uniformly.
+- **Tool**: **`FreeFix`** (*Zhou et al., 2026*, `https://github.com/XDimLab`) — **fine-tuning-free** interleaved 2D–3D refinement using off-the-shelf high-capacity image diffusion (**Flux** or **SDXL**) gated by a **per-pixel Fisher-information confidence mask**:
+  - High-confidence, well-observed pixels (the `GTC26` sign, inscription, fountain masonry) are **mathematically locked** against generative drift.
+  - Low-confidence / under-observed pixels (masked-pedestrian occlusions, grazing angles) receive targeted diffusion repair before distilling back into 3DGS.
+- **Related Alternatives (Reference)**: **`Splatent`** (CVPR 2026, `https://github.com/orhir/Splatent`, reference-guided SD-Turbo diffusion in 3DGS latent space) and **`RI3D`** (ICCV 2025, `AvinashPaliwal/RI3D`, separate ControlNet+LoRA repair vs. SD2 inpainting models for unobserved holes).
+
+#### Track B.3 (Far-Extrapolation & Aerial Orbit — Multi-View Video Consistency): `GSFixer` / `NVIDIA GEN3C` / `StreetCrafter`
+- **When to escalate to B.3**: Single-image fixers (B.1/B.2) repair one view at a time and can shimmer across large viewpoint extrapolations (e.g., a high drone-like orbit above the Oscar Straus Memorial plaza and Reagan Building facade that the handheld Osmo Pocket 3 never filmed).
+- **Tools (Run on GPU0 — RTX PRO 6000 96 GB for high video-diffusion VRAM headroom; isolated venvs on `/mnt/models_fast/gsplat/tools/`)**:
+  - **`GSFixer`** (`https://github.com/GVCLab/GSFixer`) or **`3DGS-Enhancer`** (`https://github.com/xiliu8006/3DGS-Enhancer`): Reference-guided **video diffusion** that repairs an entire rendered 3DGS flythrough coherently in one spatio-temporal pass before fine-tuning the splats.
+  - **`NVIDIA GEN3C`** (`https://github.com/nv-tlabs/GEN3C`, CVPR 2025 Highlight) & **`NVIDIA Lyra` 1.0/2.0** (`https://github.com/nv-tlabs/lyra`, ICLR 2026 / SIGGRAPH Asia): Maintains an explicit **3D point-cloud cache** to generate camera-controlled multi-view-consistent video for true aerial/elevated camera trajectories (`Lyra` self-distills directly into explorable 3DGS / Isaac Sim assets).
+  - **`StreetCrafter`** (`https://github.com/zju3dv/street_crafter`, CVPR 2025) & **`ReconDreamer++`** (`https://github.com/GigaAI-research/ReconDreamer-Plus`): Outdoor street-scene video diffusion conditioned directly on **rendered LiDAR point clouds** — direct synergy once Phase C.2 USGS DC LiDAR is registered to the plaza.
+
+#### Phase B Evaluation & Guardrail Gate (Mandatory Before Replacing Delivered `.ply`)
+- Score every Phase B variant (`B.1 Difix3D+`, `B.2 FreeFix`, `B.3 GSFixer/GEN3C`) against the **exact same frozen gold static evaluation mask** (`data/dji_0492_undistorted/masks_gold_val/`) and the Phase A champion (`v2.1-HD` / A.5 dense).
+- **Text & Geometry Integrity Check**: Zoomed crops on `GTC26` letter edges, carved `MEMORY OF OSCAR S. STRAUS` granite text, and both bronze statues must show **zero generative distortion** while elevated/extrapolated novel-view renders show measurably fewer floaters and cleaner hole fills.
 
 ---
 
@@ -427,28 +446,30 @@ python examples/simple_trainer.py default \
   export TMPDIR=/mnt/models_fast/gsplat/tmp
   ```
 
-#### Exact Model Sizes, Access & Gaps by Phase
+#### Exact Model Sizes, Cache Status & Gaps by Phase
 
-| Phase | Artifact / Model ID | Source & Access (Live-Verified) | Size | Remaining Gaps Before Execution |
+| Phase | Artifact / Model ID | Cache Status (`/mnt/models_fast/gsplat/`) | Size | Remaining Gaps Before Execution |
 | :--- | :--- | :--- | ---: | :--- |
-| **Phase A** *(Ready Now)* | `maskrcnn_resnet50_fpn_v2` + `deeplabv3_resnet101` | PyTorch CDN, HTTP 200, public (`torchvision 0.24.1` installed) | **0.43 GB** (`185.8 + 244.5 MB`) | **Zero package/auth/container gaps.** Only 2 minimal code edits in `examples/datasets/colmap.py` & `examples/simple_trainer.py` (A.1) + export `TORCH_HOME`. |
-| **Phase A** *(Optional)* | `facebook/sam2.1-hiera-large` | HF public (`gated=False`) | **1.80 GB** | `sam2` package not in `/opt/venv` (use isolated venv only if needed beyond `torchvision`). |
-| **Phase B** (`Difix3D+`) | `nvidia/difix_ref` (and/or `nvidia/difix`) | HF public (`gated=False`), downloadable via `hf download` | **5.17 GB** each | `diffusers`, `transformers`, `accelerate` missing from `/opt/venv` → create isolated venv `gsplat_3dgs/tools/Difix3D/.venv` (`torch 2.9.1+cu128`, PyTorch SDPA, no `xformers`) + pad-to-64 script. |
-| **Phase C.1** (Depth Priors) | `depth-anything/Depth-Anything-V2-Large-hf` (or `Metric-Outdoor`, `Ruicheng/moge-vitl`, `apple/DepthPro`) | HF public (`gated=False`), downloadable via `hf download` | **1.26–1.90 GB** | `transformers` / `timm` missing from `/opt/venv` → isolated venv on `/mnt/models_fast/gsplat/tools/` + dense-depth loader wiring to `gsplat.losses.pearson_depth_loss`. |
-| **Phase C.2** (DC LiDAR GEOINT) | `USGS_LPC_Sandy_Supplemental_NCR_VA_MD_DC_QL2_LiDAR_18SUJ322306.laz` *(plus newer DC OCTO QL0/QL1 if desired)* | USGS TNM API live-verified for `38.8938362, -77.0316168`, direct HTTPS | **0.17 GB** (`173.6 MB`) | `laspy[lazrs]`, `pyproj` (`GEOID18`), `open3d`, `shapely` missing from `/opt/venv` → isolated geospatial venv `gsplat_3dgs/tools/geoint/.venv` + Sim(3)/ICP & `inv(parser.transform)` export script. |
+| **Phase A** *(Done)* | `maskrcnn_resnet50_fpn_v2` + `deeplabv3_resnet101` | **CACHED** (`cache/torch/hub/checkpoints/`) | **0.41 GB** | Complete (used in `v2` & SAM 2.1 seeding). |
+| **Phase A** *(Done / A.5 Running)* | `facebook/sam2.1-hiera-large` | **CACHED** (`cache/hf/hub/`) + isolated venv `tools/sam2/.venv` | **1.70 GB** | Complete (`v2.1` / `v2.1-HD` verified; A.5 dense 374-frame bake running). |
+| **Phase B.1** (`Difix3D+`) | `nvidia/difix_ref` + `nvidia/difix` | **CACHED** (`cache/hf/hub/`) | **8.5 GB** *(deduped)* | Create isolated venv `gsplat_3dgs/tools/Difix3D/.venv` (`torch 2.9.1+cu128`, `diffusers`, `transformers`, `accelerate`, PyTorch SDPA, no `xformers`) + pad-to-64 script. |
+| **Phase B.2** *(Optional)* | `FreeFix` (Flux / SDXL + Fisher confidence mask) / `Splatent` | Not downloaded yet (Flux requires `hf auth login` if gated; SDXL public) | **6–24 GB** | Only pull if B.1 `Difix3D+` shows text/inscription softening; isolate under `gsplat_3dgs/tools/freefix/.venv`. |
+| **Phase B.3** *(Optional)* | `GSFixer` (`GVCLab/GSFixer`) / `NVIDIA GEN3C` / `Lyra` / `StreetCrafter` | Not downloaded yet (public/gated varies by backbone) | **10–30 GB** | Only pull for far-extrapolated / elevated aerial flyovers; run on **GPU0 (RTX PRO 6000 96 GB)** inside isolated venv under `gsplat_3dgs/tools/`. |
+| **Phase C.1** (Depth Priors) | `Depth-Anything-V2-Large-hf`, `Depth-Anything-V2-Metric-Outdoor-Large-hf`, `Ruicheng/moge-vitl`, `apple/DepthPro` | **ALL 4 CACHED** (`cache/hf/hub/`) | **5.6 GB** | Create isolated venv on `/mnt/models_fast/gsplat/tools/` (`transformers` / `timm`) + dense-depth loader wiring to `gsplat.losses.pearson_depth_loss`. |
+| **Phase C.2** (DC LiDAR GEOINT) | `USGS_LPC_Sandy_Supplemental_NCR_VA_MD_DC_QL2_LiDAR_18SUJ322306.laz` | **CACHED** (`data/geoint/`, SHA-256 `4ef558fc...`) | **0.07 GB** (`68 MB` LAZ) | Create isolated geospatial venv `gsplat_3dgs/tools/geoint/.venv` (`laspy[lazrs]`, `pyproj` with `GEOID18`, `open3d`, `shapely`) + Sim(3)/ICP & `inv(parser.transform)` export script. |
 | **Phase D.1** (`2DGS`) | None (uses `examples/simple_trainer_2dgs.py`) | Built-in | **0 GB** | Trainer gaps: no `--save_ply`, no `--cache_images`, no `--disable_video`, unmasked `normal_loss`/`dist_loss`, unmasked `eval()`, missing `scene_scale` in `initialize_state()`. |
-| **Phase D.2** (`GaussianWrapping`) | `diego1401/GaussianWrapping` + 9 CUDA submodules | GitHub public | ~2–4 GB build | Missing C++/EGL dev headers (`libcgal-dev`, `libgmp-dev`, `libmpfr-dev`, `libboost-all-dev`, `libeigen3-dev`, `libegl1-mesa-dev`, `libglvnd-dev`) + `open3d`/`skimage`/`torch_geometric`/9 submodules → dedicated sibling `cu128`/`sm_120` container. |
+| **Phase D.2** (`GaussianWrapping`) | `diego1401/GaussianWrapping` + 9 CUDA submodules | Not cloned yet | ~2–4 GB build | Missing C++/EGL dev headers (`libcgal-dev`, `libgmp-dev`, `libmpfr-dev`, `libboost-all-dev`, `libeigen3-dev`, `libegl1-mesa-dev`, `libglvnd-dev`) + `open3d`/`skimage`/`torch_geometric`/9 submodules → dedicated sibling `cu128`/`sm_120` container. |
 
-- **Total Model + Data Disk Budget (Phases A–C Combined)**: ~`7–10 GB` of weights/tiles + ~`15–20 GB` of isolated venvs/caches/outputs — easily absorbed by `/mnt/models_fast` (**`2.5 TB` free**, `< 1.5%` of remaining capacity).
+- **Cached Footprint on `/mnt/models_fast/gsplat/`**: `16 GB` HF cache + `0.65 GB` Torch cache + `68 MB` USGS LiDAR tile (with **`2.5 TB` still free**, `33%` used).
 
 ---
 
 ### Recommended Execution Priority (Best Course of Action)
 
-| Order | Phase | Effort / Risk | Expected Visual Gain | Container Rebuild? |
+| Order | Phase | Status / Effort | Expected Visual Gain | Container Rebuild? |
 | :--- | :--- | :--- | :--- | :--- |
-| **1 (Next)** | **Phase A (A.1–A.3)**: Per-image mask + NaN-safe eval wiring, inconsistency-gated pedestrian/stroller masking, 40k high-detail GPU1 training | Low (~15–20 min total) | **Huge** — eliminates pedestrian/stroller/traffic ghosts (while protecting static bronze statues & `GTC26` sign) + 2.5×–3× sharper detail | **No** |
-| **2** | **Phase A.4–A.5**: Logit/log-space floater cleanup + optional 100%-view 350–400 frame showcase bake | Low–Medium (~20 min) | **High** — cleaner turntable `.ply` & full-orbit view supervision | **No** |
-| **3** | **Phase B**: Decoupled `Difix3D+` Render→Pad/Repair/Unpad→Retrain (isolated PyTorch SDPA venv) | Medium (isolated venv + HF weights) | **High** for novel/elevated angles & occluded patches | **No** (isolated venv on `/mnt/models_fast`) |
-| **4** | **Phase C**: `Depth Anything V2` + `pearson_depth_loss` & DC LiDAR `GEOID18` Sim(3) metric fusion + 3D Tiles | Medium–High (isolated geo venv + USGS tile) | **High** for metric accuracy, roof/plaza context & GIS/Omniverse delivery | **No** (isolated venv on `/mnt/models_fast`) |
+| **1 (Done)** | **Phase A (A.1–A.3 + SAM 2.1 Upgrade)**: Mask wiring, SAM 2.1 bidirectional video tracking + 3D-anchor whitelist + shadow catch, parallel 40k `v2.1` & `v2.1-HD` runs | **DONE** (`+1.32 dB` Gold PSNR, `-25.3%` Gold LPIPS, `620 MB` `.ply` delivered) | **Huge** — 100% pedestrian ghost removal + sharper granite/sign | **No** |
+| **2 (Active)** | **Phase A.4–A.5**: 374-frame dense SAM 2.1 100%-view showcase bake + optional logit/log-space floater cleanup | **In Progress** (~15–20 min remaining) | **High** — denser orbit coverage & cleaner turntable `.ply` | **No** |
+| **3 (Next)** | **Phase B.1 (`Difix3D+`)** → escalate to **B.2 (`FreeFix`)** if text softens or **B.3 (`GSFixer` / `GEN3C` on GPU0 96 GB)** for aerial orbits | Medium (B.1 weights already cached; isolated SDPA venv) | **High** for occluded patches & elevated/extrapolated novel angles | **No** (isolated venv on `/mnt/models_fast`) |
+| **4** | **Phase C**: `Depth Anything V2` / `MoGe` / `DepthPro` + `pearson_depth_loss` & DC LiDAR `GEOID18` Sim(3) metric fusion + 3D Tiles | Medium–High (all 4 depth models + USGS tile already cached) | **High** for metric accuracy, roof/plaza context & GIS/Omniverse delivery | **No** (isolated venv on `/mnt/models_fast`) |
 | **5** | **Phase D.1 / D.2**: `2DGS` surfels (after targeted trainer fixes) or `GaussianWrapping` watertight textured mesh | Medium (D.1) / High (D.2) | **High** for flat letter faces or simulation/CAD/Blender meshes | **D.1: No / D.2: Dedicated sibling container** |

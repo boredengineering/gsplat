@@ -5,7 +5,7 @@
 - **Visualization Guide**: [`visualizing-3dgs.md`](../docs/visualizing-3dgs.md)
 - **Hardware**: `GPU1` (`CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1`) — **NVIDIA GeForce RTX 5090** (32 GB, `sm_120`), 32 CPU cores
 - **Source Video**: `media_3dgs/DJI_20261203140438_0492_D.MP4` (DJI Osmo Pocket 3, 1920×1080 HEVC Main 10 `yuv420p10le`, `bt709`, 59.94 fps, 177.68 s / 10,650 frames)
-- **Delivered Final `.ply` (Phase A Final — v2.2 Showcase Clean)**: `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply` (`411.12 MiB`, `1,826,661` Gaussians after pruning `726,761` floaters/wisps from the 374-frame 100%-view masked-SfM 45k showcase bake)
+- **Delivered Final `.ply` (Phase B Final — `Difix3D+` 2-Round Distilled & Pruned)**: `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply` (`427.53 MiB`, `1,899,553` Gaussians, SHA-256 `b1d7b0100b7c311dccea8595f580cf50f04f2e0bec8395cc67ef40a395e925d1`, `27.899 dB` Real-32 Masked PSNR / `0.8754` Masked SSIM)
 
 ---
 
@@ -114,3 +114,32 @@
     - Real views and elevated center views of the **GTC26** sign and Oscar Straus Fountain are crisp and ghost-free.
     - Outer-perimeter 35° elevated pullback views still exhibit unobserved-angle ground streaks and an off-orbit sky cloud — the exact physical limit of eye-level-only supervision, motivating **Phase B (`Difix3D+` Render→Repair→Retrain on elevated novel views)** and **Phase C (USGS DC LiDAR ground/roof geometric anchoring)** next.
   - **Delivered**: Copied `point_cloud_44999_clean.ply` (`411.1 MiB`) to `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply` with verified SHA-256 match and UID/GID `1000:1000`.
+
+---
+
+## Phase B Upgrade: `Difix3D+` Render → Repair → Retrain (Novel-View World-Model Distillation on GPU1)
+
+### B.0 Isolated Blackwell `cu128` Inference Environment
+- Cloned `nv-tlabs/Difix3D` to `/mnt/models_fast/gsplat/tools/Difix3D` and provisioned a fully standalone `cu128` venv (`/mnt/models_fast/gsplat/tools/Difix3D/.venv`) pinned to `torch==2.9.1+cu128`, `torchvision==0.24.1+cu128`, `diffusers==0.25.1`, `huggingface-hub==0.25.1`, `transformers==4.38.0`, `peft==0.9.0`, `accelerate==0.34.2`, `numpy==1.26.4` using native PyTorch 2.9 SDPA (no `xformers` build, leaving `/opt/venv` completely untouched).
+- Loaded the cached local snapshot of `nvidia/difix_ref` (`bfloat16`) on GPU1 (RTX 5090): **`5.79 GiB` peak VRAM**, **`11.53 img/s`** at native `1024×576` (`num_inference_steps=1`, `timesteps=[199]`, `guidance_scale=0.0`, prompt `"remove degradation"`).
+
+### B.1–B.3 Two-Round Iterative Distillation (`GPU1`, RTX 5090)
+- **Novel-View Camera Rig**: Generated **96 targeted elevated & pullback novel views** at native `1024×576` (3 rings: 36 medium orbits, 36 35° bird's-eye views, 24 wide side/back pullbacks) with exact scaled intrinsics `K_novel` from `data/dji_0492_dense_undistorted/sparse/0/`, each paired with its nearest clean real training frame (`>= 90%` static mask keep).
+- **Round 1 Repair & Distillation**:
+  - Repaired all 96 Phase A renders in `45.7 s` (`5.79 GiB` VRAM); visual audit (`results/dji_0492_phase_b_difix/round1/difix_repair_audit.jpg`) confirmed clean granite-paver restoration over ragged outer-perimeter ground streaks with zero text hallucination on `GTC26` or `MEMORY OF OSCAR S. STRAUS`.
+  - Distilled for **8,000 steps** inside this repo's `/opt/venv` `gsplat` (70% real masked `1893×1065` @ `1.0` + 30% Difix `1024×576` @ `0.30`, `densify_stop=5000`, `reset_every=100000`, `packed=False`) in **`155.4 s`**, **`3.04 GB`** peak VRAM (`real_loss 0.0516 → 0.0423`, `novel_loss 0.0297 → 0.0249`) → `results/dji_0492_phase_b_difix/round1/distilled_r1.ply` (`1,988,285` GS, `446.8 MiB`).
+- **Round 2 Polish**:
+  - Re-rendered all 96 novel views from Round 1, ran Round 2 `Difix3D+` repair (`46.0 s`), and fine-tuned for **6,000 steps** with frozen densification (75% real @ `1.0` + 25% Difix @ `0.25`) in **`107.3 s`**, **`2.44 GB`** peak VRAM (`real_loss 0.0434 → 0.0408`, `novel_loss 0.0183 → 0.0171`) → `results/dji_0492_phase_b_difix/round2/distilled_r2_raw.ply` (`1,985,289` GS, `446.8 MiB`).
+
+### B.4 Post-Distillation Pruning, Metric Comparison & Visual Verification
+- Pruned `85,736` residual low-opacity/outlier splats (`95.7%` retained) → `results/dji_0492_phase_b_difix/round2/distilled_r2_clean.ply` (`1,899,553` GS, `sh_degree=3`, all finite, **`427.53 MiB`**).
+
+| Model | #GS | `.ply` Size | Real-32 Masked PSNR | Real-32 Masked SSIM | Visual Audit |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| **Phase A Clean** (`point_cloud_44999_clean.ply`) | 1,826,661 | 411.12 MiB | 25.640 dB | 0.8696 | Crisp sign & fountain; ragged outer-plaza streaks at 35° bird's-eye & wide pullback |
+| **Phase B `Difix3D+`** (`distilled_r2_clean.ply`) | **1,899,553** | **427.53 MiB** | **27.899 dB** (`+2.259 dB`) | **0.8754** (`+0.0058`) | Smooth granite pavers at 35° bird's-eye & cleaner side pullback; zero `GTC26` / carved-text distortion |
+
+- **Visual Audits Inspected**:
+  - `results/dji_0492_phase_b_difix/phase_a_vs_b_orbit.jpg` — Dramatic cleanup of ragged black perimeter ground streaks into continuous granite pavers in 35° elevated bird's-eye and wide side-pullback views (one minor off-cone white sky-patch blob remains at the extreme far-right edge of the wide pullback, a candidate for Phase C LiDAR/bounding geometry).
+  - `results/dji_0492_phase_b_difix/phase_a_vs_b_text_check.jpg` — 100% crisp `GTC26` green lettering and carved `MEMORY OF OSCAR S. STRAUS` inscription with zero diffusion text distortion and visibly cleaner granite step edges.
+- **Delivered Final `.ply`**: Copied `distilled_r2_clean.ply` (`427.53 MiB`, `448,295,986` bytes) to `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply`, verified exact SHA-256 (`b1d7b0100b7c311dccea8595f580cf50f04f2e0bec8395cc67ef40a395e925d1`), UID/GID `1000:1000`, and clean `media_3dgs/` directory containing only the original `.LRF`, `.MP4`, and `Nvidia_GTC-DC-2026_sign_3dgs.ply`.
