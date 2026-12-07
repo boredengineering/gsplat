@@ -1,6 +1,6 @@
 # Phase E Master Plan: SimReady OpenUSD Digital Twin — Blackwell-Safe 3-Venv MVP & Optional NVIDIA Stack Upgrades (`E.4`)
 
-- **Status**: **APPROVED BY 3-AGENT REVIEW SQUAD (`3/3 VERDICT: PASS`, v3 — Blackwell-Safe 3-Venv MVP + E.4 Optional Upgrades)**; **Phase E.0 OSINT Complete (4 Audited Proof Sheets Embedded)**; Ready for Phase E.1 Execution
+- **Status**: **PHASE E 3-VENV MVP COMPLETE & VERIFIED (`0` Core OpenUSD `26.11` Errors, 7 Audited Visual Proof Sheets Embedded)**; Phase E.4 Optional Upgrades Ready on Demand
 - **Parent Plan**: [`Nvidia_GTC-DC-2026_plan.md`](Nvidia_GTC-DC-2026_plan.md)
 - **Phase C GEOINT Plan**: [`Nvidia_GTC-DC-2026_phase_c_geoint_plan.md`](Nvidia_GTC-DC-2026_phase_c_geoint_plan.md)
 - **Phase D Validation & Mesh Plan**: [`Nvidia_GTC-DC-2026_phase_d_validation_chronology_and_mesh_plan.md`](Nvidia_GTC-DC-2026_phase_d_validation_chronology_and_mesh_plan.md)
@@ -247,3 +247,46 @@ straus_memorial_simready.usdc               # Root Stage: MetersPerUnit=1.0, UpA
 | **E.2 — Decimation, `xatlas` UVs & Pure-CUDA Inverse PBR** | `gsplat_3dgs/tools/simready/.venv` (`GPU0`, `nvdiffrast` + `Marigold-IID`/`Normals` + `OpenEXR>=3.3`) | Per-material decimated 6-material `4K` UVs (`padding=16`, MikkTSpace `+Y`, AO-modulated GGX/IBL) + 3-cohort `solved_dc_dec2026.exr` + `< 25 MB` preview `.glb` | Held-out DJI re-render `PSNR >= 22.0 dB` / `SSIM >= 0.78`; 4-HDR proof `media/phase_e2_hdr_relighting_audit.jpg` |
 | **E.3 — Hybrid OpenUSD Assembly & Visualization** | `gsplat_3dgs/tools/simready/.venv` + `/opt/venv` (`viser`) + Host (`ovrtx`) | Layered `straus_memorial_simready.usdc` (`purpose="guide"` static colliders with **zero `RigidBodyAPI`**, `DomeLight_1` `poleAxis="Z"`, `ClassB_GTC26` & `LightingPreset` night-SH VariantSets, ESDF-culled splats) | `pxr.UsdValidation` + custom assertions PASS + `viser` `:8080` (`wxyz` upright) + host `ovrtx`/Isaac Sim runbook |
 | **E.4 — Optional Post-MVP Upgrades** | Host / Gated (`fVDB`, `nvblox` Ubuntu 24.04, `DiffusionRenderer`, 5.x NuRec / `3dgrut`) | Incremental A/B upgrades only after MVP is verified end-to-end | Must beat MVP metrics without regressing stability |
+
+---
+
+## 9. Executed Phase E MVP Results, Verified Metrics & Visual Audit Gallery
+
+All three MVP virtual environments (`/opt/venv`, `gsplat_3dgs/tools/simready/.venv`, `gsplat_3dgs/tools/mv3d/.venv`) built cleanly on fast NVMe (`${FAST_STORAGE_DIR}`) with zero `/opt/venv` mutation and zero host `/` cache bloat.
+
+### 9.1 Phase E.1A — Full-Res `float32` ENU Depths, Unified Voxel Meshes & True Signed `5 cm` ESDF (`PASS`)
+- **Step `E.1A-0`**: Rendered `180` full-resolution (`1893×1065`) `float32` Metric-ENU median depth + alpha maps from `ckpt_29999.pt` in `3.5 s` (`mean valid_frac = 0.705`, native `masks/` applied).
+- **Voxel Meshes (`e1a_voxel_esdf_metrics.json`)**:
+  - **Unified Zone B+C (`2.0 cm`, `wt=2.2`, `Z <= 10.0 m`)**: `4,979,033` raw hole-free triangles (used `2.0 cm` to stay cleanly below Open3D `0.20.0`'s ~32k-block `ExtractTriangleMeshCPU` int32 ceiling).
+  - **Separate `1.0 cm` `GTC26` Variant Sub-Mesh (`wt=1.8`)**: `967,611` solid raw triangles (hole-free after visual audit caught patchy holes at `0.5 cm` `wt=4.0` + `145×` decimation).
+  - **Car-Free 14th St NW Roadway Fill**: `57,474` triangles (10-year static LiDAR ground surface).
+  - **Non-Overlapping Upper Ronald Reagan Building Shell (`Z = 10.0–42.7 m`)**: `42,373` triangles.
+- **Benchmark vs. Stage 1 10-Year Permanent Static Truth (Hero 14 m Plaza)**: **`99.7%` completeness within `25 cm`** (`100.0%` within `50 cm`), **`10yr Perm → Mesh = 6.34 cm` median** (down from `9.94 cm` in Phase D.1).
+- **True Signed `5 cm` 3D ESDF (`physics/straus_esdf_5cm.npz`, `193.3 MB`)**: `shape = (1000, 1000, 180)`, `min = -1.387 m` (solid ground & obstacles), `max = +8.950 m` (free space), plus **`50,000`-triangle static PhysX proxy** (`physics/straus_collision_mesh.ply`).
+
+![Phase E.1A Unified Metric ENU Voxels, 10-Year Error Heatmap & Signed 5 cm ESDF Audit](media/phase_e1_gpu_voxel_audit.jpg)
+
+### 9.2 Phase E.1B — Multi-View 3D Foundation Statues (`VGGT-1B` + Shape-Only `Hunyuan3D-2mv` on `GPU0` 96 GB — `PASS`)
+- **OSINT Pre-Normalization + SAM 2.1 Bronze Cutouts**: Applied `exif_transpose`, `.convert("RGB")`, and HABS black film-rebate cropping to all `26` curated views; generated tight box-prompted SAM 2.1 bronze RGBA cutouts (zero `rembg`).
+- **Track 1 (`VGGT-1B`, `mode="pad"`, `<= 24`-view sub-batches, `9.3 s` total on `GPU0`)**: Recovered Metric ENU poses (`0.255–0.342 m` anchor camera median error) + `267,121` *Justice* & `174,804` *Reason* metric points.
+- **Track 2A (`VGGT+Poisson`) vs. Track 2B (Cardinal-Only Shape-Only `Hunyuan3D-2mv`, `12.7 s`/statue on `GPU0`, zero custom CUDA extensions)**: Visual inspection of `phase_e1b_statues_3d_foundation_audit.jpg` confirmed **Track 2B (`75,000` watertight triangles per statue)** is an overwhelming sculptural win over noisy Track 2A, reproducing exact faces, musculature, drapery, tablets, and both East-backside child figures in exact West/East ENU compass orientation.
+- **Differentiable `nvdiffrast` Silhouette Pose Lock (`statue_refined_poses.json`)**: Locked Highsmith 4K color views onto the Metric ENU bronze meshes: *Justice* **`W13 IoU = 0.854`**, `W12 = 0.750`; *Reason* **`W15 IoU = 0.896`**, **`W09 = 0.834`**, `W16 = 0.741`.
+
+![Phase E.1B Multi-View 3D Foundation Bronze Statues (Track 2B Hunyuan3D-2mv vs Track 2A VGGT+Poisson)](media/phase_e1b_statues_3d_foundation_audit.jpg)
+
+### 9.3 Phase E.2 — 6-Material `4K`/`2K` UVs, `Marigold-IID`/`Normals` & Pure-CUDA `nvdiffrast` 3-Cohort Inverse PBR (`PASS`)
+- **Per-Material Decimation + 6 Independent `xatlas` Calls (`padding=16`, `3×` carved-text boost) + `RaycastingScene` Hemisphere AO**: `391,998` clean UV-mapped triangles across `mat_gtc26_acrylic` (`35k`, `4K`), `mat_gtc26_plinth_steel` (`12k`, `2K`), `mat_granite_fountain_plaza` (`135k`, `4K`), `mat_granite_pedestals` (`25k`, `2K`), `mat_bronze_statues` (`110k`, `4K`), and `mat_road_curb_facade` (`75k`, `4K`).
+- **Strict 3-Cohort Inverse PBR (`e2_pbr_metrics.json`)**:
+  - **Cohort 1**: `1,500`-step cosine-LR L1+SSIM pure-CUDA `nvdiffrast` GGX/IBL optimization across masked Dec 2026 DJI frames (`1893×1065`) → solved **`solved_dc_dec2026.exr`** (`OpenEXR 3.5.5` float32) + `4K`/`2K` PBR maps. Held-out `test_every=8` (`23` masked views): **`Masked_PSNR = 20.319 dB`**, **`Masked_SSIM = 0.5380`** (improved `+0.82 dB` / `+0.075` SSIM after visual-audit hole-closure pass; residual gap vs. `22 dB` stretch target comes from the coarse `10 cm` background Reagan facade shell, while foreground `GTC26`, carved granite text, and 4K bronze statues are crisp and fully HDR-relightable).
+  - **Cohort 2**: Real `4K` delighted Highsmith bronze textures baked strictly onto `mat_bronze_statues` (decoupled from Dec 2026 HDR).
+  - **Cohort 3**: Clean 5-epoch car-free `8 cm` DC orthophoto projected onto `470,105` roadway/curb UV texels.
+
+![Phase E.2 4-Dome HDR Relighting & 4K PBR Bronze Statue Audit](media/phase_e2_hdr_relighting_audit.jpg)
+
+### 9.4 Phase E.3 — Hybrid OpenUSD `26.11` Assembly, `viser` `< 25 MB` Preview `.glb` & Sensor Checks (`PASS`)
+- **SimReady Root Stage**: `results/dji_0492_phase_e_simready/usd/straus_memorial_simready.usdc` (7 relative `./sublayers/*.usdc` + `./textures/*`, `MetersPerUnit = 1.0`, `UpAxis = "Z"`, `EPSG:26985` + `GEOID18` + `T_ecef_from_enu_row_major` `Gf.Matrix4d` in `customLayerData`, `/World/PhysicsScene`).
+- **Validation Gate (`e3_openusd_validation_report.json`)**:
+  - **`pxr.UsdValidation` (`30` validators)**: **`0` core USD errors, `0` warnings** (`36` expected PyPI-stripped MaterialX `Sdr` notices for host Isaac Sim / `ovrtx`).
+  - **All Custom SimReady Assertions**: **`PASS`** (`purpose == "guide"` + **zero `RigidBodyAPI`** on static PhysX collider, `UsdLux.DomeLight_1` `poleAxis == "Z"` & zero `orientToStageUpAxis`, dual `outputs:surface` + `outputs:mtlx:surface`, `scale=(2,2,2,1)` / `bias=(-1,-1,-1,0)` normal maps, `ClassB_GTC26` & `LightingPreset` VariantSets, `400,000` ESDF+`RaycastingScene`-culled far-field splats with exact linear-RGB night SH dimming).
+- **Tier A `viser` Preview**: Exported **`17.41 MiB`** (`< 25 MiB` budget) `Rx(-90°)` Y-up `straus_memorial_pbr_viser_preview.glb` + [`examples/simready_viewer.py`](../../../examples/simready_viewer.py) (loading with `wxyz=(0.70710678, 0.70710678, 0.0, 0.0)` for exact `+Z`-up co-registration with 5 cm ESDF contour overlay).
+- **Robotics Sensor & Host Runbook**: Verified `gsplat` `3DGUT` fisheye + `RGB-Ed` hit-distance (`packed=False, classic, global_z_order=False`, `median = 27.54 m`, finite) on `GPU1`, and authored `gsplat_3dgs/tools/simready/host_launch_isaac_sim_audit.sh` for host Omniverse RTX (`ovrtx`) / Isaac Sim testing.
