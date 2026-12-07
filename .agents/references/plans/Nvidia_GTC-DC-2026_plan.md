@@ -393,6 +393,8 @@ Rather than relying on a single fixer for every failure mode, Phase B uses a **3
 
 ### Phase C: Geospatial Intelligence (GEOINT) & Multi-Source Data Fusion
 
+> **Detailed Master Plan**: See [`Nvidia_GTC-DC-2026_phase_c_geoint_plan.md`](Nvidia_GTC-DC-2026_phase_c_geoint_plan.md) for the full, multi-agent-audited Phase C specification (NVIDIA/Nerfstudio `gsplat` native `camera_model="ortho"` + 3DGUT contracts, live-verified March 2024 DC QL1 LiDAR `2016.las` + March 2025 8 cm `Ortho_2025` + `Planimetrics_2023`, `MoGe`/`DA-V2-Metric` temporal-gap priors, Sim(3)+ICP registration, and metric ENU / OpenUSD / 3D Tiles export).
+
 **Goal**: Fuse our ground-level handheld 3DGS with foundation depth priors and authoritative Washington, DC geospatial data anchored to the exact site to achieve survey-grade metric accuracy, stronger geometry in textureless regions, and city-scale aerial-ground context.
 
 #### Authoritative Site Anchor (Verified via OpenStreetMap `way/553142979` & USGS/DC Geodetic Reference)
