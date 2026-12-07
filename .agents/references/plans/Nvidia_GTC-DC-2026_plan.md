@@ -1,19 +1,21 @@
 # Plan: NVIDIA GTC DC 2026 Sign — 5-Stage 3DGS Pipeline (GPU1 / RTX 5090) & `GaussianWrapping` Readiness
 
 - **Project**: 3D Gaussian Splatting reconstruction of the **NVIDIA GTC DC 2026** sign
-- **Status**: Stages 1–5 Verified & Delivered (See [`../notes/Nvidia_GTC-DC-2026-3dgs-report.md`](../notes/Nvidia_GTC-DC-2026-3dgs-report.md); Stage 6 Optional)
+- **Status**: Stages 1–5 (v1) Verified & Delivered (See [`../notes/Nvidia_GTC-DC-2026-3dgs-report.md`](../notes/Nvidia_GTC-DC-2026-3dgs-report.md)); v2+ Roadmap (Phases A–D) Reviewed & Verified by 3-Agent Audit Squad (Awaiting Approval to Execute Phase A)
 - **Target GPU**: **`GPU1` (`CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1`) — NVIDIA GeForce RTX 5090 (32 GB, `sm_120`)**
 - **Input Footage**: `media_3dgs/DJI_20261203140438_0492_D.MP4` (DJI Osmo Pocket 3; 6 streams: Stream `0:v:0` is 1920×1080 HEVC Main 10 `yuv420p10le`, `color_range=tv`, `bt709`, 59.94 fps, 177.68 s / 10,650 frames, 37.6 Mbps; Stream `0:5` is a 1280×720 MJPEG `attached_pic` thumbnail)
 - **Working Storage (Most Free Space)**: Fast NVMe via repo-root symlinks `data/` and `results/` (`gsplat_3dgs` → `/mnt/models_fast/gsplat`, **2.5 TB free**, 32% used), plus `TMPDIR=/mnt/models_fast/gsplat/tmp`
 - **Final `.ply` Delivery Path**: `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply` (**ONLY** the single final verified `.ply` file is copied into `media_3dgs/`, preserving the 48 GB free primary NVMe)
 - **Primary Reference Files**:
   - [`examples/simple_trainer.py`](../../../examples/simple_trainer.py)
+  - [`examples/simple_trainer_2dgs.py`](../../../examples/simple_trainer_2dgs.py)
   - [`examples/datasets/colmap.py`](../../../examples/datasets/colmap.py)
   - [`examples/simple_viewer.py`](../../../examples/simple_viewer.py)
   - [`gsplat/strategy/default.py`](../../../gsplat/strategy/default.py)
   - [`gsplat/exporter.py`](../../../gsplat/exporter.py)
   - [`../docs/visualizing-3dgs.md`](../docs/visualizing-3dgs.md)
   - [`../notes/blackwell-garden-benchmark.md`](../notes/blackwell-garden-benchmark.md)
+  - [`../notes/Nvidia_GTC-DC-2026-3dgs-report.md`](../notes/Nvidia_GTC-DC-2026-3dgs-report.md)
   - [`blackwell-benchmark-and-media-3dgs-plan.md`](blackwell-benchmark-and-media-3dgs-plan.md)
 
 ---
@@ -238,3 +240,184 @@ Once Stage 2 completes, `data/dji_0492_undistorted/` (`images/` + `sparse/0/`) i
    - Faster / quantitative (Median-Depth; add `--isosurface_value 0.2` if thin structures are missing):
      `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 python gaussian_wrapping/scripts/train_and_extract_gw_ours.py -s data/dji_0492_undistorted -m results/gw_dji_0492_ours -r 2`
    - Delivers watertight textured meshes (`*_texture_refined`) alongside our `gsplat` `.ply`.
+
+---
+
+## v2+ Optimization, World-Model & Geospatial Fusion Roadmap (Phases A–D)
+
+### Diagnosis of v1 Baseline (`results/dji_0492_gpu1_30k`)
+Visual inspection of v1 (`943,224` Gaussians, `1.48 GB` peak VRAM, `PSNR 22.90 dB / SSIM 0.7744 / LPIPS 0.271`, `212.29 MiB` `.ply`) revealed four concrete bottlenecks:
+1. **Moving Pedestrians, Strollers & Street Traffic (Primary Artifact)**: Static 3DGS attempted to fit transient people/shadows/vehicles into dark ghostly floaters (visible beside the `6`, at the fountain edge, and along the plaza steps).
+2. **Under-Utilized GPU1 Capacity**: Stage 4 used only **4.7% of RTX 5090 VRAM** (`1.48 GB` / `31.36 GiB`) due to conservative `--strategy.grow_grad2d 0.0008`, leaving room for 2.5×–3.5× richer micro-detail on the granite carvings, cobblestones, fountain rim, and building stonework.
+3. **Unconstrained Sparse Depth**: v1 omitted sparse COLMAP depth supervision (`--depth_loss`) across our `150,602` sub-pixel (`0.5711 px`) 3D points.
+4. **Single-Modality Ground-Only Coverage**: Handheld eye-level video cannot see high building roofs, occluded areas behind stationary pedestrians, or true WGS84/metric geospatial coordinates.
+
+### State-of-the-Art Ecosystem Landscape (2025–2026)
+
+| Pillar | Leading SOTA Techniques | What It Solves for `GTC26` | Feasibility in This Setup |
+| :--- | :--- | :--- | :--- |
+| **In-the-Wild Distractor Removal** | **SAM 2 / Grounded-SAM-2**, **SpotLessSplats** (semantic + robust residual masking), **WildGaussians** (DINO uncertainty + appearance), **DeSplat** (static/transient splat decomposition) | Removes pedestrians, strollers, moving cars/buses, and cast shadows cleanly without creating holes on static bronze statues or parked buses. | **Immediate (Phase A)** using built-in `torchvision 0.24.1` (`maskrcnn_resnet50_fpn_v2` + `deeplabv3_resnet101`) **gated by v1-render inconsistency** + residual distractor refinement (SpotLessSplats-lite). |
+| **World Models & Diffusion Repair** | **NVIDIA Difix3D+** (CVPR 2025 Oral; 1-step diffusion Render→Repair→Retrain), **3DGS-Enhancer** (video diffusion trajectory consistency), **GenFusion / GSFix3D**, **NVIDIA Cosmos Predict (NuRec Fixer)** | Repairs occluded patches left by masked pedestrians and sharpens elevated/grazing novel views beyond the handheld capture ring. | **Near-Term (Phase B)** via `nv-tlabs/Difix3D` inference in an isolated `cu128` venv (`gsplat_3dgs/tools/Difix3D/.venv`) using native PyTorch 2.9 SDPA (**no `xformers`** on Blackwell `sm_120`), feeding repaired views back into this repo's `simple_trainer.py`. |
+| **Geospatial Intelligence (GEOINT) & Multi-Source Fusion** | **USGS 3DEP / DC OCTO QL1/QL0 LiDAR** + **OSM / 3D Building Footprints**, **Horizon-GS** / **CityGaussian** (aerial-ground LoD fusion), **Structured-Li-GS**, **Depth Anything V2 / Depth Pro / MoGe** (scale-aligned monocular depth), **MASt3R / VGGT** (dense geometry init), **OGC 3D Tiles (`KHR_gaussian_splatting`)** | Anchors metric scale (meters) & WGS84 georeferencing at the **Oscar Straus Memorial** (`38.8938362° N, 77.0316168° W`, OSM `way/553142979`), supervises textureless green acrylic / water / pavement, fills top-down roof/plaza geometry, and enables GIS/Omniverse streaming. | **Modular (Phase C)**: Monocular depth priors (`gsplat/losses.py` already ships `pearson_depth_loss`) run in an isolated venv; public DC LiDAR + Sim(3) registration uses `laspy[lazrs]`, `pyproj` (`GEOID18`), `open3d`, `shapely` in an isolated geospatial venv. |
+| **Surface-Aligned Geometry & Meshing** | **`gsplat` 2DGS** ([`examples/simple_trainer_2dgs.py`](../../../examples/simple_trainer_2dgs.py)), **GaussianWrapping** (*From Blobs to Spokes*, ECCV 2026) | Flatter specular faces on the green `GTC26` letters (`2DGS`) or watertight textured triangle meshes (`GaussianWrapping`) for Blender / Isaac Sim / Unreal. | **2DGS: Near-Term** (requires targeted masking/eval fixes in `simple_trainer_2dgs.py`, `.pt`/2DGS-viewer only); **GaussianWrapping: Phase D.2** (dedicated sibling container). |
+
+---
+
+### Phase A: Immediate High-ROI v2 `gsplat` Upgrade on GPU1 (No Container Rebuild Required)
+
+**Goal**: Eliminate pedestrian/stroller/vehicle/shadow ghosting (without harming static bronze statues or the green `GTC26` sign), increase fine geometric detail, tighten sparse depth alignment, and verify measurable + visual improvement over v1 on **GPU1 (RTX 5090)**.
+
+#### A.1 Codebase Readiness Audit & Minimal Required Edits (Audited Contracts)
+Inspecting [`examples/datasets/colmap.py`](../../../examples/datasets/colmap.py), [`examples/simple_trainer.py`](../../../examples/simple_trainer.py), and [`gsplat/losses.py`](../../../gsplat/losses.py) identified exact masking and safety fixes required before running masked training:
+
+1. **Per-Image Mask Loading & Safe Depth-Point Filtering in [`examples/datasets/colmap.py`](../../../examples/datasets/colmap.py)** (`L458–462`, `L506–556`):
+   - Load optional per-image dynamic masks from `<data_dir>/masks/<image_name>` (or `<stem>.png`) as boolean keep masks (`True = static keep`, `False = dynamic ignore`), intersect with any camera ROI mask (`L506`), and apply `patch_size` random crop (`L508–515`) to `mask` **before** depth filtering.
+   - When `load_depths=True` (`L534–556`), use `.get(image_name, np.empty(0, dtype=np.int32))`, apply the in-bounds `selector` (`L545–551`) **first**, and then filter out COLMAP points whose 4 bilinear sample neighbors (`floor/ceil(u, v)`) touch any `mask == False` pixel (preventing dynamic pedestrian SfM points AND `0.0` masked-boundary depth spikes).
+   - *(Optional for A.5)*: Support `test_every <= 0` in `L458–462` so a true 100%-view showcase bake does not hold out hero frame `0` (`frame_0001.png`), and guard `if len(valloader) == 0: return` in `simple_trainer.py:1221`.
+2. **NaN-Safe Masked Losses & Honest Masked Eval in [`examples/simple_trainer.py`](../../../examples/simple_trainer.py)** (`L756–757`, `L957–990`, `L1228–1280`):
+   - **RGB-only zeroing at `L756–757`**: Zero only RGB channels (`render_colors[..., :3][~masks] = 0`) so depth channel in `RGB+ED` mode is not contaminated with `0.0` at mask edges.
+   - **Empty-mask & empty-depth `NaN` guards**: Replace `l1_loss(colors[masks], pixels[masks]).mean()` (`L961`) with NaN-safe `gsplat.losses.masked_l1` (returns differentiable `0.0` if `masks.sum() == 0`), and guard depth loss at `L972` with `if cfg.depth_loss and points.shape[1] > 0:`.
+   - **Un-blacked eval + honest static metrics (`L1228–1280`)**: In `eval()`, pass `masks=None` to `self.stage.render(...)` (`L1245`) so `val_step*.png` renders clean background behind vanished pedestrians (no black holes). Keep standard `psnr`/`ssim`/`lpips`, AND when `masks is not None` and `masks.any()`, compute:
+     - **`masked_psnr`**: `10 * log10(1 / mse(colors[masks], pixels[masks]).clamp(min=1e-10))`.
+     - **`masked_ssim`**: Per-pixel SSIM map (`return_full_image=True` / `torch_ssim_loss`) averaged **strictly over `masks == True`** (eroded by `5 px` for the `11×11` SSIM window) — **never** by averaging zeroed `0 == 0` pixels (which would artificially inflate SSIM).
+   - *(All repo edits must pass `lint/format-code.sh --changed main` and `pytest tests/test_basic.py` without changing behavior on unmasked datasets.)*
+
+#### A.2 Scene-Safe Two-Stage Distractor Masking (Pedestrians, Strollers, Vehicles & Shadows)
+Export cache paths onto the 2.5 TB NVMe before loading `torchvision` weights (`~408 MB`):
+```bash
+export TMPDIR=/mnt/models_fast/gsplat/tmp
+export TORCH_HOME=/mnt/models_fast/gsplat/cache/torch
+export HF_HOME=/mnt/models_fast/gsplat/cache/hf
+export XDG_CACHE_HOME=/mnt/models_fast/gsplat/cache
+mkdir -p "$TMPDIR" "$TORCH_HOME" "$HF_HOME"
+```
+
+1. **Pass 1 — Inconsistency-Gated Semantic/Instance Masking (GPU1, `torchvision 0.24.1`)**:
+   - Run `maskrcnn_resnet50_fpn_v2` (`person`, `bicycle`, `car`, `motorcycle`, `bus`, `truck`, `backpack`, `handbag`, `suitcase`, `umbrella`) unioned with `deeplabv3_resnet101` (`person`, `bicycle`, `bus`, `car`, `motorbike`) on all 250 undistorted images (`data/dji_0492_undistorted/images/`).
+   - **Critical Static-Scene Protection (Caught by Scene Audit)**:
+     - Two dark **bronze figurative statues** flanking the Oscar S. Straus Fountain can trigger `person` false positives, and a **parked tour bus / parked cars** along 14th St NW remain static across much of the clip.
+     - **Gate**: Render each training camera from our already-converged **v1** checkpoint (`results/dji_0492_gpu1_30k/ckpts/ckpt_29999_rank0.pt`) and compute per-instance mean L1 residual (`|v1_render - gt|`). Static bronze statues and static parked vehicles have **low** v1 residual and are **kept**; genuinely moving pedestrians/vehicles have **high** v1 residual (ghosted/missing in v1) and are **masked**!
+     - **Sign-Edge Protection**: Protect high-saturation NVIDIA-green `GTC26` letter pixels from asymmetric mask dilation (`~12–16 px` horizontal/upward, `~24 px` downward for foot shadows) so pedestrians standing close to the `6` never erode the green letter boundary.
+2. **Pass 2 — Unlabeled Distractor Catch (Baby Strollers & Operator Shadows)**:
+   - COCO has no `stroller` class; catch unmasked dynamic objects (e.g., stroller behind `6` in `prev_010`) by taking high-residual connected components (`|v1_render - gt|` blurred to ignore high-frequency static granite/cobblestones, excluding `GTC26` green pixels and filtering by minimum blob area) and merging into `data/dji_0492_undistorted/masks/<frame>.png` (`255 = static keep`, `0 = dynamic ignore`).
+3. **Mask Verification Gate (Mandatory Before Training)**:
+   - Inspect `data/dji_0492_undistorted/mask_check.jpg` (sample overlays) **and** a per-frame keep-ratio report + multi-view observation check confirming:
+     - Pedestrians, strollers, and moving traffic are masked cleanly.
+     - Static bronze statues, parked static structures, and the `GTC26` green sign are **not** falsely masked.
+     - Every frame retains `> 40%` static pixels (zero all-`False` frames).
+
+#### A.3 High-Detail Masked 40k Training on GPU1 (RTX 5090)
+Run on the **exact same 250-frame `test_every=8` split** first for strict apples-to-apples A/B comparison against v1:
+```bash
+TMPDIR=/mnt/models_fast/gsplat/tmp \
+PYTORCH_ALLOC_CONF=expandable_segments:True \
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+python examples/simple_trainer.py default \
+  --data_dir data/dji_0492_undistorted \
+  --data_factor 1 \
+  --result_dir results/dji_0492_gpu1_v2_masked_40k \
+  --max_steps 40000 \
+  --eval_steps 7000 20000 40000 \
+  --save_steps 20000 40000 \
+  --save_ply \
+  --ply_steps 40000 \
+  --antialiased \
+  --strategy.absgrad \
+  --strategy.grow_grad2d 0.00055 \
+  --strategy.refine_stop_iter 20000 \
+  --strategy.reset_every 4000 \
+  --strategy.pause_refine_after_reset 250 \
+  --depth_loss \
+  --depth_lambda 1e-2 \
+  --cache_images \
+  --disable_viewer
+```
+- **Audited Hyperparameter Rationale**:
+  - **No `--opacity_reg` / `--scale_reg` under `DefaultStrategy`**: Global `opacity_reg` + `reset_opa` (which zeroes Adam's `exp_avg_sq`) causes Adam to step `-0.05` on unseen Gaussians and mass-prune valid splats within ~15 steps (`DefaultStrategy` keeps both `0.0`).
+  - **No `--pose_opt` in primary v2**: COLMAP reprojection error is already `0.5711 px`, and `--pose_opt` conflicts with un-reprojected `--depth_loss` and introduces gauge drift relative to held-out eval cameras and Phases B/C. Treat `--pose_opt` (without `--depth_loss`) strictly as a separate A/B ablation if needed.
+  - **`--strategy.grow_grad2d 0.00055` + `--strategy.reset_every 4000` + `--strategy.pause_refine_after_reset 250`**: Safe middle ground when compounding `absgrad`, `max_steps=40000`, `refine_stop_iter=20000`, and `--depth_loss` (last opacity reset at step `16k` leaves 4,000 full steps to recover before `20k`; 250-step pause ≈ 1 full training epoch).
+- **VRAM & Size Budget on GPU1**: Expected ~1.8M–3.5M Gaussians, ~3–6 GB peak VRAM (out of 31.36 GiB), ~400–800 MB `.ply`, ~8–10 min wall time.
+- **Step-7k / Step-20k Guardrail**: If `num_GS > 6.5M` or `mem > 18 GB`, raise `--strategy.grow_grad2d` to `0.00065` or add `--packed`.
+
+#### A.4 Post-Export Floater Cleanup
+- Optional standalone post-processing script producing `results/dji_0492_gpu1_v2_masked_40k/ply/point_cloud_39999_clean.ply` (keeping the raw `.ply` intact):
+  - Remember [`gsplat/exporter.py`](../../../gsplat/exporter.py) stores `opacity` in **logit space** (`logit(0.02) ≈ -3.89`) and `scale_*` in **log-scale space**, and coordinates live in normalized PCA-aligned COLMAP space (`scene_scale ≈ 1.61`), not meters.
+  - Prune near-invisible splats (`opacity < logit(0.02)`) and oversized background floater spikes without clipping the `GTC26` sign, fountain, or Reagan Building facade.
+
+#### A.5 Optional 100%-View Denser Showcase Bake (After v2 A/B Passes)
+- Extract ~350–400 frames (`2.5 fps` across `0–166s`), run masking at raw `1920×1080` resolution, and pass **same-polarity** masks (`255 = static keep`, `0 = dynamic ignore` — **do NOT invert!**) to `pycolmap.ImageReaderOptions.mask_path` using COLMAP's required `<image_name>.png` double-extension naming (`frame_0001.png.png` for `frame_0001.png`).
+- After `pycolmap.undistort_images` (`1892×1065`), re-generate (or nearest-neighbor remap) masks for the undistorted frames and train on 100% of views (`--test_every 0 --eval_steps -1`, using the A.1 `test_every <= 0` guard; note `--eval_steps -1` skips `eval()` and `render_traj()`, while still exporting the final `.ply`).
+
+#### Phase A Exit Gate
+- `mask_check.jpg` confirms pedestrians/strollers/moving traffic are masked with **zero** false masking of the green `GTC26` sign or bronze statues.
+- `val_step39999_0000.png`, `val_step39999_0015.png`, and raw `.ply` viewer-path renders show visibly eliminated pedestrian ghosts and sharper granite/fountain detail than v1.
+- `masked_psnr` and `masked_ssim` improve over v1 static baseline, `.ply < 2.0 GiB`, and `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply` is updated **only** after visual + SHA-256 verification.
+
+---
+
+### Phase B: World-Model / Single-Step Diffusion View Repair (`Difix3D+` Render → Repair → Retrain)
+
+**Goal**: Fill remaining occluded patches (e.g., areas behind stationary pedestrians) and sharpen novel/elevated viewpoints outside the handheld camera orbit without sacrificing 3DGS real-time rendering speed.
+
+#### Architecture & Isolation (Decoupled — Zero Impact on `/opt/venv`)
+- **Tool**: NVIDIA **`Difix3D+`** (`https://github.com/nv-tlabs/Difix3D`, CVPR 2025 Oral).
+- **Decoupled Architecture (Avoids `gsplat` Version Skew & `xformers` Blackwell Failure)**:
+  - Create an **inference-only** isolated `uv` venv on the 2.5 TB NVMe (`gsplat_3dgs/tools/Difix3D/.venv`) with `torch==2.9.1+cu128`, `diffusers`, `transformers`, `accelerate`, `huggingface_hub` — **do NOT install `xformers`** (use PyTorch 2.9 native SDPA `AttnProcessor2_0`, which runs natively on Blackwell `sm_120`). Redirect `HF_HOME`, `UV_CACHE_DIR`, `PIP_CACHE_DIR`, `TMPDIR` onto `/mnt/models_fast/gsplat/`.
+  - Keep all 3DGS rendering and retraining inside **this repo's** `/opt/venv` + [`examples/simple_trainer.py`](../../../examples/simple_trainer.py) (avoiding upstream `simple_trainer_difix3d.py`'s older `gsplat` API & `--no-normalize-world-space` skew).
+- **Workflow (Render → Pad/Repair/Unpad → Retrain on GPU1, RTX 5090 32 GB)**:
+  1. Render perturbed/novel views (elevated orbit, tighter passes around `GTC26`, views targeting masked-pedestrian patches) from the Phase A v2 checkpoint.
+  2. **Pad `1892×1065` odd dimensions to multiples of `64`** (`1920×1088`) before passing to `DifixPipeline` (SD-Turbo VAE requires multiples of 8/64), then **unpad back to exact `1892×1065`** to preserve pixel alignment.
+  3. Run single-step `Difix` conditioned on the nearest clean training views and distill repaired pseudo-views back into the 3DGS model with lower loss weight than real ground-truth views.
+- **Guardrail**: Inspect `GTC26` lettering and granite inscription `MEMORY OF OSCAR S. STRAUS` before/after distillation to confirm zero generative text distortion.
+
+---
+
+### Phase C: Geospatial Intelligence (GEOINT) & Multi-Source Data Fusion
+
+**Goal**: Fuse our ground-level handheld 3DGS with foundation depth priors and authoritative Washington, DC geospatial data anchored to the exact site to achieve survey-grade metric accuracy, stronger geometry in textureless regions, and city-scale aerial-ground context.
+
+#### Authoritative Site Anchor (Verified via OpenStreetMap `way/553142979` & USGS/DC Geodetic Reference)
+- **Site Name**: **Oscar Straus Memorial** (Oscar Straus Memorial Fountain), 14th Street NW (Ronald Reagan Building & International Trade Center plaza, between Pennsylvania Ave NW and Constitution Ave NW), Washington, DC 20230
+- **Exact WGS84 Centroid (Local ENU Origin)**: **`38.8938362° N, -77.0316168° E`** (`38°53′37.81″ N, 77°01′53.82″ W`)
+- **Fountain Footprint Bounding Box (WGS84, OSM `way/553142979`)**:
+  - Latitude: `38.8937756° N` to `38.8939069° N` (~14.6 m N–S)
+  - Longitude: `-77.0317010° E` to `-77.0315322° E` (~14.6 m E–W)
+- **Geodetic Precision Rule**: Use the WGS84 centroid as the ENU origin and LiDAR tile query center; derive final sub-decimeter metric alignment directly by Sim(3) + multi-scale ICP registration of our COLMAP cloud against the authoritative LiDAR points of the fountain basin rim, central pedestal, and Ronald Reagan Building facade.
+
+#### Track C.1 — Scale-Aligned Monocular Depth Priors (Fastest Fusion, Works on Temporary `GTC26` Sign)
+- **Why**: Historical airborne LiDAR does **not** contain the temporary `GTC26` sign, and smooth green acrylic + flat fountain water have sparse SIFT features.
+- **Method**: Run **Depth Anything V2** (outputs affine-invariant **inverse depth / disparity**) or **Depth Pro / MoGe** (outputs metric **depth $Z$**) in an isolated venv (`TORCH_HOME` / `HF_HOME` on `/mnt/models_fast/gsplat/cache`) over `data/dji_0492_undistorted/images/`.
+- **Integration**: Wire a dense-depth loader into `examples/datasets/colmap.py` and supervise rendered expected depth using **`gsplat.losses.pearson_depth_loss(pred_depth, gt_depth, mask)`** (already implemented at [`gsplat/losses.py`](../../../gsplat/losses.py) `L279–320` — NaN-safe and scale+shift invariant!), excluding masked dynamic pixels and sky pixels.
+
+#### Track C.2 — Authoritative DC Airborne LiDAR + 3D Building Fusion (Metric Georeferencing & Aerial Context)
+- **Data Sources (Public / Free for Federal Triangle, Washington, DC)**:
+  - **USGS 3DEP / DC OCTO QL1/QL0 Airborne LiDAR** (`.laz`/`.las`, projected NAD83 `EPSG:6487` / `EPSG:6347` with **orthometric `NAVD88` heights `EPSG:5703`**).
+  - **DC Open Data / OpenStreetMap 3D Building Footprints** & aerial orthophoto / 3D Tiles.
+- **Fusion Pipeline (Isolated Geospatial Venv: `laspy[lazrs]`, `pyproj` with `GEOID18`, `open3d`, `shapely` on `/mnt/models_fast/gsplat/`)**:
+  1. Clip the DC LiDAR tile to a 100 m radius around **`38.8938362° N, -77.0316168° E`** (OSM `way/553142979`), filter ASPRS classes (`2=ground, 6=building`, dropping noise `7/18`), and convert vertical heights via **`GEOID18` compound CRS** (`NAVD88 → WGS84` ellipsoidal height: in Washington, DC, $h_{\text{WGS84}} \approx H_{\text{NAVD88}} - 32.5\text{ m}$ — skipping geoid correction causes a ~32.5 m vertical offset in CesiumJS/Omniverse!). Transform to local metric ENU (meters, Z-up) centered on the Oscar Straus Memorial centroid.
+  2. Compute a **Sim(3) registration** aligning `data/dji_0492_undistorted/sparse/0` to the ENU LiDAR cloud using 4–6 architectural GCPs (fountain center pedestal, Reagan Building arch corners) + multi-scale ICP.
+  3. **Coordinate-Safe Training & Fusion**:
+     - Merge LiDAR roof/upper-facade/ground-plane points (excluding the temporary `GTC26` bounding box, and projecting multi-view image RGB onto colorless LiDAR points) into initialization.
+     - **Critical `normalize_world_space` rule**: [`examples/simple_trainer.py`](../../../examples/simple_trainer.py) defaults to `normalize_world_space=True`, which overwrites ENU metric scale and Z-up! Either keep normalized training for numerical stability and apply `np.linalg.inv(parser.transform)` at export time (preferred), or train with `--no-normalize_world_space` with verified `near_plane`/`far_plane`.
+  4. **Geospatial Standards Delivery**: Export the georeferenced splat to **OGC 3D Tiles** (`KHR_gaussian_splatting` / `.spz`, applying the glTF Y-up ↔ ENU Z-up axis convention inside the 3D Tiles ECEF transform) or **OpenUSD** for CesiumJS, Unreal, or NVIDIA Omniverse / Isaac Sim.
+
+---
+
+### Phase D: Surface-Aligned Geometry (`2DGS` + Stage 6 `GaussianWrapping`)
+
+- **D.1 — `gsplat` 2DGS A/B (Checkpoint / `gsplat_viewer_2dgs` Evaluation)**:
+  - [`examples/simple_trainer_2dgs.py`](../../../examples/simple_trainer_2dgs.py) offers 2D Gaussian surfels (normal consistency + depth distortion losses), **but note verified code gaps before running**: it has **no `--save_ply`** (`.pt` checkpoints + `simple_viewer_2dgs.py` only), **no `--cache_images`**, **no `--disable_video`**, uses flat CLI flags (`--absgrad`, `--grow_grad2d`, asserts `--antialiased` is False), leaves `normal_loss`/`dist_loss` unmasked, ignores `masks` in `eval()`, and omits `scene_scale` in `strategy.initialize_state()`. Fix those targeted items first if a full 2DGS A/B is desired.
+- **D.2 — Watertight Textured Mesh (`GaussianWrapping`)**:
+  - Run Stage 6 (`diego1401/GaussianWrapping`) inside a dedicated sibling container using our masked/undistorted `data/dji_0492_undistorted/` dataset for watertight textured `.obj`/`.ply` meshes (`*_texture_refined`).
+
+---
+
+### Recommended Execution Priority (Best Course of Action)
+
+| Order | Phase | Effort / Risk | Expected Visual Gain | Container Rebuild? |
+| :--- | :--- | :--- | :--- | :--- |
+| **1 (Next)** | **Phase A (A.1–A.3)**: Per-image mask + NaN-safe eval wiring, inconsistency-gated pedestrian/stroller masking, 40k high-detail GPU1 training | Low (~15–20 min total) | **Huge** — eliminates pedestrian/stroller/traffic ghosts (while protecting static bronze statues & `GTC26` sign) + 2.5×–3× sharper detail | **No** |
+| **2** | **Phase A.4–A.5**: Logit/log-space floater cleanup + optional 100%-view 350–400 frame showcase bake | Low–Medium (~20 min) | **High** — cleaner turntable `.ply` & full-orbit view supervision | **No** |
+| **3** | **Phase B**: Decoupled `Difix3D+` Render→Pad/Repair/Unpad→Retrain (isolated PyTorch SDPA venv) | Medium (isolated venv + HF weights) | **High** for novel/elevated angles & occluded patches | **No** (isolated venv on `/mnt/models_fast`) |
+| **4** | **Phase C**: `Depth Anything V2` + `pearson_depth_loss` & DC LiDAR `GEOID18` Sim(3) metric fusion + 3D Tiles | Medium–High (isolated geo venv + USGS tile) | **High** for metric accuracy, roof/plaza context & GIS/Omniverse delivery | **No** (isolated venv on `/mnt/models_fast`) |
+| **5** | **Phase D.1 / D.2**: `2DGS` surfels (after targeted trainer fixes) or `GaussianWrapping` watertight textured mesh | Medium (D.1) / High (D.2) | **High** for flat letter faces or simulation/CAD/Blender meshes | **D.1: No / D.2: Dedicated sibling container** |
