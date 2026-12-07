@@ -5,7 +5,7 @@
 - **Visualization Guide**: [`visualizing-3dgs.md`](../docs/visualizing-3dgs.md)
 - **Hardware**: `GPU1` (`CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1`) — **NVIDIA GeForce RTX 5090** (32 GB, `sm_120`), 32 CPU cores
 - **Source Video**: `media_3dgs/DJI_20261203140438_0492_D.MP4` (DJI Osmo Pocket 3, 1920×1080 HEVC Main 10 `yuv420p10le`, `bt709`, 59.94 fps, 177.68 s / 10,650 frames)
-- **Delivered Final `.ply` (Phase B Final — `Difix3D+` 2-Round Distilled & Pruned)**: `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply` (`427.53 MiB`, `1,899,553` Gaussians, SHA-256 `b1d7b0100b7c311dccea8595f580cf50f04f2e0bec8395cc67ef40a395e925d1`, `27.899 dB` Real-32 Masked PSNR / `0.8754` Masked SSIM)
+- **Delivered Final `.ply` (Phase C Final — Multi-Source GEOINT & Aerial-Ground Fused Champion)**: `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply` (`447.34 MiB`, `1,987,582` Gaussians, SHA-256 `1a4acaacef4336f5169355467556ad3cb7a7be5a984bd7f383e41417f9767854`, **`28.139 dB`** Real-32 Masked PSNR / **`0.8893`** Masked SSIM, `8.32 cm` LiDAR ICP RMSE)
 
 ---
 
@@ -143,3 +143,29 @@
   - `results/dji_0492_phase_b_difix/phase_a_vs_b_orbit.jpg` — Dramatic cleanup of ragged black perimeter ground streaks into continuous granite pavers in 35° elevated bird's-eye and wide side-pullback views (one minor off-cone white sky-patch blob remains at the extreme far-right edge of the wide pullback, a candidate for Phase C LiDAR/bounding geometry).
   - `results/dji_0492_phase_b_difix/phase_a_vs_b_text_check.jpg` — 100% crisp `GTC26` green lettering and carved `MEMORY OF OSCAR S. STRAUS` inscription with zero diffusion text distortion and visibly cleaner granite step edges.
 - **Delivered Final `.ply`**: Copied `distilled_r2_clean.ply` (`427.53 MiB`, `448,295,986` bytes) to `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply`, verified exact SHA-256 (`b1d7b0100b7c311dccea8595f580cf50f04f2e0bec8395cc67ef40a395e925d1`), UID/GID `1000:1000`, and clean `media_3dgs/` directory containing only the original `.LRF`, `.MP4`, and `Nvidia_GTC-DC-2026_sign_3dgs.ply`.
+
+---
+
+## Phase C Upgrade: Multi-Source GEOINT Fusion (`2024 QL1 LiDAR` + Shadow-Free/Car-Free `8 cm DC Ortho` + `MoGe v1` / `DA-V2-Metric` + Native `gsplat` `camera_model="ortho"`)
+
+See the full visually validated plan and embedded audit gallery in [`Nvidia_GTC-DC-2026_phase_c_geoint_plan.md`](../plans/Nvidia_GTC-DC-2026_phase_c_geoint_plan.md).
+
+### C.0–C.2 Data Co-Registration, Survey-Grade `Sim(3)+ICP`, & Dense 2026 Foundation Priors
+- **Isolated Tooling**: Built CPU geospatial venv (`gsplat_3dgs/tools/geoint/.venv`: `laspy[lazrs]`, `pyproj`, `rasterio`, `shapely`, `open3d`) and GPU `cu128` `MoGe v1` + `DA-V2-Metric` venv (`gsplat_3dgs/tools/moge/.venv`); `/opt/venv` remained 100% untouched.
+- **Full 360° 2024 QL1 LiDAR + Multi-Epoch Clean 8 cm Orthophoto**: Merged DC OCTO raw LAS tiles `2016.las` + `2015.las` (`645,916` pts in 120 m radius @ `14.28 pts/m²`, `1.00 cm` vertical agreement with 2015 USGS 3DEP LiDAR). Visual audit caught deep building shadows & curb construction in `Ortho_2025`, so we synthesized `straus_ortho_clean_8cm.tif` from shadow-free `Ortho_2023 + Ortho_2019` (plaza) and 3-epoch `2019/2021/2023` median on `Planimetrics_2023` roads (100% car-free 14th St NW).
+- **Survey-Grade `Sim(3)+ICP` Lock (`C.1`)**: Landmark-locked via `GTC26` (west rim) → Ronald Reagan Building western entrance archway (`14.88 m` east) + balanced walls/fountain/ground multi-scale ICP: `scale = 8.71461 m/unit`, **`8.32 cm` Point-to-Plane RMSE (`3.48 cm` median)**, 3D DBSCAN isolated `GTC26` (`18,541` splats) cleanly separated from the two green Reagan Building archway banners, and stratified 90%/10% static LiDAR split (`225,809` train / `25,089` held-out eval).
+- **Dense 2026 Priors (`C.2`, `49.9 s`, `4.34 GB` VRAM on GPU1)**: Generated `MoGe v1` point-map-derived camera normals (verified world-frame polarity `median dot = 0.8165`), LiDAR-calibrated `DA-V2-Metric` depth, and building-protected sky masks across all 374 frames.
+
+### C.3A / C.3B Staged-Ablation Refinement (`GPU1`, RTX 5090, `rasterize_mode="antialiased"`)
+
+| Stage | #GS | `.ply` Size | Real-32 Masked PSNR | Real-32 Masked SSIM | 10% Held-Out LiDAR MAE / RMSE | Key Gain |
+| :--- | ---: | ---: | ---: | ---: | ---: | :--- |
+| **Phase B (`Difix3D+`)** | 1,899,553 | 427.53 MiB | 27.858 dB | 0.8869 | 57.44 cm / 78.44 cm | Ground-only + Difix; black voids on 14th St NW & roof |
+| **Stage C.3A (Hero GEOINT, 4k steps)** | 1,899,553 | 427.53 MiB | **28.175 dB** (`+0.317`) | **0.8895** | **57.08 cm / 77.73 cm** | `-23%` normal error (`0.331 → 0.255`), tighter hero surface geometry |
+| **Stage C.3B (Aerial-Ground Fusion, 4k steps)** | **1,987,582** | **447.34 MiB** | **28.139 dB** (`+0.281`) | **0.8893** | 58.76 cm / 79.41 cm | Fuses `93,648` unobserved 2024 QL1 context splats + affine-matched 8 cm ortho via native `camera_model="ortho"` (`o_rgb -73%`, `o_dsm -45%` to `3.67 cm`) |
+
+### C.4 / C.5 Verification, Delivery & Geospatial Standards Export
+- **Dual-Rasterizer Check**: Classic EWA (`simple_viewer.py`) vs. 3DGUT (`with_ut=True, with_eval3d=True`) — all finite (`mean_abs_diff = 0.0102`).
+- **Metric ENU `.ply` & Exact SH-Rotation Gate**: Exported `results/dji_0492_phase_c_geoint/export/straus_gtc26_metric_enu.ply` (`447.34 MiB`, exact meters, Z-up) with fp64 Condon-Shortley `l=1..3` SH band rotation (`ortho_err <= 1.08e-7`), passing the render identity gate at **`76.94 dB` PSNR** (`> 60 dB`).
+- **Geospatial Standards & Dec 2026 GeoTIFFs**: Verified NOAA `GEOID18` undulation `N = -32.0842 m` (`H_NAVD88 = 3.4864 m` → `h_ellip = -28.5982 m`), exported `geoint_transform_full.json`, `tileset.json` (OGC 3D Tiles 1.1 `KHR_gaussian_splatting`), `openusd_nurec_spec.json` (Omniverse `py3dgsPlyToUsd.py`), and fresh `EPSG:26985` 8 cm December 2026 GeoTIFFs (`straus_dec2026_3dgs_ortho_8cm.tif` & `straus_dec2026_3dgs_dsm_8cm.tif`).
+- **Delivered Final `.ply`**: Copied `c3b_aerial_geoint.ply` (`447.34 MiB`, `469,070,830` bytes) to `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply`, verified exact SHA-256 (`1a4acaacef4336f5169355467556ad3cb7a7be5a984bd7f383e41417f9767854`), UID/GID `1000:1000`, and clean `media_3dgs/` directory containing only `.LRF`, `.MP4`, and `Nvidia_GTC-DC-2026_sign_3dgs.ply`.

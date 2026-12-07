@@ -1,6 +1,6 @@
 # Phase C Master Plan (v2 — Visually Validated & Staged-Ablation Architecture): Multi-Source GEOINT Fusion for NVIDIA GTC DC 2026 Sign 3DGS
 
-- **Status**: Visually Data-Validated, Multi-Agent Audited, & Staged-Ablation Ready (Post-Phase B Champion: `27.899 dB` Real-32 Masked PSNR, `1.90M` GS, `427.53 MiB`)
+- **Status**: **COMPLETE, VERIFIED & DELIVERED** (`28.139 dB` Real-32 Masked PSNR, `0.8893` Masked SSIM, `1,987,582` GS, `447.34 MiB`, `8.32 cm` ICP RMSE, `76.94 dB` Metric ENU SH-Rotation Identity; See [`../notes/Nvidia_GTC-DC-2026-3dgs-report.md`](../notes/Nvidia_GTC-DC-2026-3dgs-report.md))
 - **Parent Plan**: [`Nvidia_GTC-DC-2026_plan.md`](Nvidia_GTC-DC-2026_plan.md)
 - **Baseline & Progress Report**: [`../notes/Nvidia_GTC-DC-2026-3dgs-report.md`](../notes/Nvidia_GTC-DC-2026-3dgs-report.md)
 - **Authoritative Site Anchor (Visually Verified Dead-Center on Fountain Nozzle)**:
@@ -141,3 +141,39 @@ Instead of one monolithic black-box training loop, Phase C runs in **6 crisp, in
    - **Metric ENU `.ply`** (`straus_gtc26_metric_enu.ply`): Exact meters, Z-up, origin at Oscar Straus Memorial, with fp64-solved exact `l=1..3` Condon-Shortley SH rotation matrices $D_l(R)$ — passing mandatory **SH-rotation render identity gate (`PSNR > 60 dB`, `max_abs_diff < 1e-3`)**.
    - **Verified `GEOID18` ECEF Spec**: `T_ecef_from_enu` computed with `allow_ballpark=False` + `us_noaa_g2018u0.tif` (asserting `h_ellip - H_navd88 ∈ [-33.0, -31.5] m`), exported as `geoint_transform.json`, OGC 3D Tiles `tileset.json` stub (`KHR_gaussian_splatting`), and OpenUSD transform spec (`py3dgsPlyToUsd.py`).
    - **Fresh December 2026 GeoTIFF Orthomosaic & DSM**: Rendered from our final Phase C 3DGS via native `gsplat` `camera_model="ortho"` (capturing the new `GTC26` sign directly in DC's georeferenced coordinate system!).
+
+---
+
+## 5. Executed Phase C Results & Embedded Stage-Gate Audit Gallery (`media/`)
+
+### Quantitative Progression Across Phases B → C.3A → C.3B (`GPU1`, RTX 5090, `rasterize_mode="antialiased"`)
+
+| Stage | #GS | `.ply` Size | Real-32 Masked PSNR | Real-32 Masked SSIM | 10% Held-Out LiDAR MAE / Med | Notes |
+| :--- | ---: | ---: | ---: | ---: | ---: | :--- |
+| **Phase B (`Difix3D+`)** | 1,899,553 | 427.53 MiB | 27.858 dB | 0.8869 | 57.44 cm / 38.69 cm | Ground-only eye-level + Difix elevated views; black voids on 14th St NW & roof |
+| **Stage C.3A (Hero GEOINT)** | 1,899,553 | 427.53 MiB | **28.175 dB** (`+0.317`) | **0.8895** | **57.08 cm** / 39.20 cm | `-23%` normal error (`0.331 → 0.255`), tighter hero surface geometry |
+| **Stage C.3B (Aerial-Ground Champion)** | **1,987,582** | **447.34 MiB** | **28.139 dB** (`+0.281`) | **0.8893** | 58.76 cm / 41.28 cm | Full 136 m DC block fused (`93,648` 2024 QL1 roof/14th-St splats + `camera_model="ortho"`); `o_rgb -73%`, `o_dsm -45%` (`3.67 cm`) |
+
+- **Survey-Grade Registration (`C.1`)**: Merged `2016.las` + `2015.las` (`645,916` pts @ `14.28 pts/m²`, `1.00 cm` vertical agreement with 2015 USGS LiDAR) → `scale = 8.71461 m/unit`, **`8.32 cm` Point-to-Plane RMSE (`3.48 cm` median)**, DBSCAN isolated `GTC26` (`18,541` splats) cleanly separated from Reagan Building archway banner (`1,645` splats).
+- **Standards & Verification (`C.5`)**:
+  - Dual-rasterizer verified (Classic EWA vs. 3DGUT `mean_abs_diff = 0.0102`, all finite).
+  - Metric ENU `.ply` (`results/dji_0492_phase_c_geoint/export/straus_gtc26_metric_enu.ply`) passed exact Condon-Shortley `l=1..3` SH-rotation render identity at **`76.94 dB` PSNR** (`ortho_err <= 1.08e-7`).
+  - Verified `GEOID18` undulation `N = -32.0842 m` (`H_NAVD88 = 3.4864 m` → `h_ellip = -28.5982 m`), exported `geoint_transform_full.json`, `tileset.json`, `openusd_nurec_spec.json`, and December 2026 8 cm GeoTIFFs (`straus_dec2026_3dgs_ortho_8cm.tif`, `straus_dec2026_3dgs_dsm_8cm.tif`).
+  - Delivered `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply` (`447.34 MiB`, SHA-256 `1a4acaacef4336f5169355467556ad3cb7a7be5a984bd7f383e41417f9767854`, UID/GID `1000:1000`).
+
+### Stage C.0 — Shadow-Free, Car-Free 8 cm Master Orthophoto & Full 360° Merged 2024 QL1 LiDAR
+![Stage C.0 Clean Master Ortho and Merged 2024 QL1 LiDAR Audit](media/c0_clean_ortho_audit.jpg)
+
+### Stage C.1 — Survey-Grade `Sim(3)+ICP` Lock (`8.32 cm` RMSE / `3.48 cm` Median) & Clustered `hero_sign_bbox`
+![Stage C.1 Sim(3)+ICP Registration and Hero Sign BBox Audit](media/c1_registration_audit.jpg)
+
+### Stage C.2 — `MoGe v1` World Normals, LiDAR-Calibrated `DA-V2-Metric` Depth & Facade-Safe Sky Masks
+![Stage C.2 Foundation Geometry Priors Audit](media/c2_priors_audit.jpg)
+
+### Stage C.3B — Native `gsplat` `camera_model="ortho"` Nadir Fusion (Unfused Phase B vs. Fused 136 m DC City Block + `GTC26`!)
+![Stage C.3B Nadir Orthomosaic and Metric Elevation Comparison](media/phase_c_nadir_ortho_compare.jpg)
+
+### Stage C.3A / C.3B — Orbit Comparison & Zero-Distortion Hero Text Verification
+![Phase B vs Stage C.3A vs Stage C.3B Orbit Comparison](media/phase_b_vs_c3a_vs_c3b_orbit.jpg)
+
+![Phase B vs Stage C.3A vs Stage C.3B Hero Text Verification](media/phase_b_vs_c_text_check.jpg)
