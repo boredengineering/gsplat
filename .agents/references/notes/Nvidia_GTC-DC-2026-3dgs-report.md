@@ -5,7 +5,7 @@
 - **Visualization Guide**: [`visualizing-3dgs.md`](../docs/visualizing-3dgs.md)
 - **Hardware**: `GPU1` (`CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1`) — **NVIDIA GeForce RTX 5090** (32 GB, `sm_120`), 32 CPU cores
 - **Source Video**: `media_3dgs/DJI_20261203140438_0492_D.MP4` (DJI Osmo Pocket 3, 1920×1080 HEVC Main 10 `yuv420p10le`, `bt709`, 59.94 fps, 177.68 s / 10,650 frames)
-- **Delivered Final `.ply` (v2.1-HD)**: `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply` (`619.77 MiB`, `2,753,879` Gaussians, `sh_degree=3`, upgraded from v2 `389.63 MiB` after SAM 2.1 frozen-gold-mask A/B verification)
+- **Delivered Final `.ply` (Phase A Final — v2.2 Showcase Clean)**: `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply` (`411.12 MiB`, `1,826,661` Gaussians after pruning `726,761` floaters/wisps from the 374-frame 100%-view masked-SfM 45k showcase bake)
 
 ---
 
@@ -95,3 +95,22 @@
   - **Right of `6` (`val_0000`) & Fountain foreground (`val_0015`)**: Both faint residual ghosts from v2 vanished **100%** in v2.1 & v2.1-HD, revealing crisp fountain stonework and underwater pebbles.
   - **Granite text (`ORY OF OSC`) & Bronze statue**: `v2.1-HD` matches GT micro-sharpness on carved text and preserves the dark bronze sculptures cleanly.
 - **Delivered Champion**: Copied `v2.1-HD` (`619.77 MiB`) to `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply` (verified SHA-256 match, UID/GID `1000:1000`).
+
+---
+
+## Phase A.4 & A.5 Completion: Dense Masked SfM (374 Frames) + 100%-View 45k Showcase Bake + Floater Pruning
+
+- **Phase A.5.1 — Dense Pre-Masked SfM (`527.7 s`, 32 CPU cores)**:
+  - Extracted 3.0 fps lossless BT.709→sRGB PNGs across `0–166s` (`498` candidates → `374` sharpest frames), generated pre-SfM dynamic masks (`<image_name>.png`, `255=keep, 0=ignore`), and ran `pycolmap 4.2.1` with `ImageReaderOptions.mask_path` (`Mask: Yes`).
+  - **Result**: **`374 / 374` registered (100%)**, **`260,450` pure-static 3D points** (+73% vs. 250-frame unmasked SfM), mean reprojection error tightened to **`0.5410 px`**, undistorted to `PINHOLE` `1893×1065` in `data/dji_0492_dense_undistorted/sparse/0/`.
+- **Phase A.5.2 — Consensus-Gated SAM 2.1 Dense Masks**:
+  - Generated 126 bidirectional SAM 2.1 tracks across 7 overlapping chunks, then consensus-gated against a 4k warm-up render (`rejected_sign=373` drifted sign masks, `rejected_static=109`), preserving 100% of `GTC26` and bronze statues while masking pedestrians, stroller, and operator shadow (`med keep=94.4%`, visual audit in `data/dji_0492_dense_undistorted/mask_check_dense_clean.jpg`).
+- **Phase A.5.3 — 100%-View 45k HD Showcase Bake (`GPU1`, RTX 5090)**:
+  - Trained on **all 374 views** (`--test_every 0 --eval_steps -1`) with `--antialiased --strategy.absgrad --strategy.revised_opacity --strategy.grow_grad2d 0.00040 --strategy.prune_opa 0.01 --strategy.refine_scale2d_stop_iter 4000 --strategy.refine_stop_iter 22000 --strategy.reset_every 4000 --strategy.pause_refine_after_reset 380 --depth_loss`.
+  - **Stats**: `909.6 s` (~15m 10s), **`4.26 GB`** peak VRAM, `2,553,422` raw Gaussians (`575 MiB`).
+- **Phase A.4 — Post-Export Floater & Wisp Pruning + Novel Orbit Audit**:
+  - Pruned **`726,761` floaters/wisps** (`550,720` low-opacity `< 0.035`, `255,552` translucent needles, `15,704` near-lens ghosts, `1,173` mid-air giants, `27,248` far-space outliers) → **`point_cloud_44999_clean.ply` (`1,826,661` GS, `411.1 MiB`)** plus an optional turntable **`point_cloud_44999_hero_crop.ply` (`1,258,151` GS, `283.2 MiB`)**.
+  - **Novel Free-Camera Orbit Diagnostic (`results/dji_0492_gpu1_showcase_45k/ply_check/novel_orbit_compare.jpg`)**:
+    - Real views and elevated center views of the **GTC26** sign and Oscar Straus Fountain are crisp and ghost-free.
+    - Outer-perimeter 35° elevated pullback views still exhibit unobserved-angle ground streaks and an off-orbit sky cloud — the exact physical limit of eye-level-only supervision, motivating **Phase B (`Difix3D+` Render→Repair→Retrain on elevated novel views)** and **Phase C (USGS DC LiDAR ground/roof geometric anchoring)** next.
+  - **Delivered**: Copied `point_cloud_44999_clean.ply` (`411.1 MiB`) to `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply` with verified SHA-256 match and UID/GID `1000:1000`.
