@@ -1,264 +1,249 @@
-# Phase E Master Plan: SimReady OpenUSD Digital Twin — GPU Voxels (`fVDB`/`nvblox`), Inverse PBR & HDR Relighting (`nvdiffrecmc`/`DiffusionRenderer`), OSINT High-Res Reconstruction & Hybrid RTX (`NuRec`/`3DGRT`)
+# Phase E Master Plan: SimReady OpenUSD Digital Twin — Blackwell-Safe 3-Venv MVP & Optional NVIDIA Stack Upgrades (`E.4`)
 
-- **Status**: **Phase E.0 OSINT Data Downloaded & Visually Audited** (Stored on `gsplat_3dgs` / `/mnt/models_fast`, 2.4 TB free); **Ready for E.0 Relocalization & E.1–E.3 Execution**
+- **Status**: **APPROVED BY 3-AGENT REVIEW SQUAD (`3/3 VERDICT: PASS`, v3 — Blackwell-Safe 3-Venv MVP + E.4 Optional Upgrades)**; **Phase E.0 OSINT Complete (4 Audited Proof Sheets Embedded)**; Ready for Phase E.1 Execution
 - **Parent Plan**: [`Nvidia_GTC-DC-2026_plan.md`](Nvidia_GTC-DC-2026_plan.md)
 - **Phase C GEOINT Plan**: [`Nvidia_GTC-DC-2026_phase_c_geoint_plan.md`](Nvidia_GTC-DC-2026_phase_c_geoint_plan.md)
 - **Phase D Validation & Mesh Plan**: [`Nvidia_GTC-DC-2026_phase_d_validation_chronology_and_mesh_plan.md`](Nvidia_GTC-DC-2026_phase_d_validation_chronology_and_mesh_plan.md)
 - **Empirical Findings Note**: [`../notes/chronological-geoint-and-3dgs-vs-2dgs-findings.md`](../notes/chronological-geoint-and-3dgs-vs-2dgs-findings.md)
-- **Target Hardware (Dual Blackwell)**:
-  - **`GPU0` — NVIDIA RTX PRO 6000 Blackwell (96 GB VRAM, `sm_120`)**: Heavy inverse-rendering / video-diffusion (`DiffusionRenderer`), `nvdiffrecmc` Monte Carlo path tracing, high-resolution `fVDB` sparse voxel grids.
-  - **`GPU1` — NVIDIA GeForce RTX 5090 (32 GB VRAM, `sm_120`)**: `gsplat` (`3DGS` / `2DGS` / `3DGUT`), `nvdiffrast` UV baking, `3DGRT` / `NuRec` validation, interactive `viser` viewer.
-- **Storage Policy**: All tool venvs, downloads, OSINT media, caches, voxel grids, and OpenUSD exports route to fast NVMe (`gsplat_3dgs/` → `/mnt/models_fast/gsplat/`, >2.3 TB free). Primary `/` NVMe (~100 GB free) and `/opt/venv` stay strictly untouched.
+- **Target Hardware (Dual Blackwell — Explicit GPU & Cache Hygiene Required)**:
+  - **`GPU0` — NVIDIA RTX PRO 6000 Blackwell (96 GB VRAM, `sm_120`)**: Multi-view 3D foundation models (`VGGT-1B` + shape-only `Hunyuan3D-2mv`), `Marigold-IID` + `Marigold-Normals` intrinsic decomposition, pure-CUDA `nvdiffrast` differentiable GGX/IBL PBR optimization.
+    - **Mandatory `GPU0` Launch Prefix**: Because `.devcontainer/devcontainer.json` defaults to `"CUDA_VISIBLE_DEVICES": "1"`, **every** `GPU0` script MUST explicitly run with `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=0` and call `torch.cuda.set_per_process_memory_fraction(0.80, 0)` (capping allocation at ~76 GB so the host desktop display remains responsive).
+  - **`GPU1` — NVIDIA GeForce RTX 5090 (32 GB VRAM, `sm_120`)**: `gsplat` (`3DGS` / `2DGS` / `3DGUT` / LiDAR), full-res `float32` Metric-ENU depth/alpha rendering (`E.1A-0`), `viser` PBR preview (`:8080`), lightweight verification.
+- **Storage & Cache Isolation Policy**:
+  - All tool venvs, OSINT media, weights, voxel grids, and OpenUSD exports live strictly under the fast-NVMe repo symlinks (`gsplat_3dgs/`, `data/`, `results/`, rooted at `${FAST_STORAGE_DIR}`, >2.3 TB free). Primary `/` NVMe (~102 GB free) and `/opt/venv` stay strictly untouched.
+  - **Mandatory JIT & Compiler Cache Override**: Because `.devcontainer/devcontainer.json` defaults `TORCH_EXTENSIONS_DIR=/root/.cache/torch_extensions` and `CCACHE_DIR=/root/.cache/ccache`, **every** isolated venv build or runtime script MUST source `/etc/profile.d/gsplat_fast_storage.sh` and explicitly export:
+    - `export TORCH_EXTENSIONS_DIR="${FAST_STORAGE_DIR}/cache/torch_extensions_<venv_name>"`
+    - `export CCACHE_DIR="${FAST_STORAGE_DIR}/cache/ccache"`
+    so extra venv extensions never fill `/` or corrupt `/opt/venv`'s pinned `gsplat` JIT cache.
 
 ---
 
-## 0. Executive Summary: Why Phase E Is Required for Robotics & HDR
+## 0. Executive Summary: Lean 3-Venv MVP First, Optional Upgrades Second (`E.4`)
 
-Phases A–D proved two complementary facts (see [`chronological-geoint-and-3dgs-vs-2dgs-findings.md`](../notes/chronological-geoint-and-3dgs-vs-2dgs-findings.md)):
-1. **Standard 3DGS (`Phase C`, `28.14 dB`) cannot natively relight under HDR domes or robot headlights**: Illumination is baked into Spherical Harmonics (`sh0`/`shN`), so changing sun angle, testing night operations, casting dynamic robot shadows, or running PhysX contact/collision fails.
-2. **Raw CPU TSDF vertex-colored meshes (`Phase D.1`, `2.10M` tris @ `2.5 cm`) look blurry and incomplete**: `2.5 cm` flat per-vertex RGB loses carved text and metallic/acrylic reflectance, hard depth truncation leaves black voids around the plaza, and grazing handheld views under-resolve **14th St NW (roadway)**, the **Oscar Straus Memorial fountain**, and both **Adolph Weinman bronze statues (*Liberty of Worship / Justice* and *The Voice of Reason*)**.
+Phases A–D established two complementary facts (see [`chronological-geoint-and-3dgs-vs-2dgs-findings.md`](../notes/chronological-geoint-and-3dgs-vs-2dgs-findings.md)):
+1. **Standard 3DGS (`Phase C`, `28.14 dB`) cannot relight under dynamic HDR domes or robot headlights**: Illumination is baked into Spherical Harmonics, preventing physically accurate dynamic shadows, night simulation, and PhysX contact physics.
+2. **Raw CPU TSDF vertex-colored meshes (`Phase D.1`, `2.10M` tris @ `2.5 cm`) look blurry and under-resolve key hero zones**: Flat `2.5 cm` per-vertex RGB loses carved granite inscriptions and metallic/acrylic reflectance, while grazing handheld views under-observe **14th St NW (roadway)**, the **Oscar Straus Memorial fountain**, and both **Adolph Weinman bronze statues (*Liberty of Worship / Justice* and *The Voice of Reason*)**.
 
-**Phase E bridges real-to-sim for Physical AI / Isaac Sim** by combining:
-- **E.0**: Chronological pedestrian & vehicle eradication + targeted **OSINT multi-sensor reconstruction** (DC GIS Planimetrics/Lights/Breaklines + multi-epoch car-free orthophotos + Library of Congress HABS / Wikimedia Commons high-res `.tif` statue & fountain photography).
-- **E.1**: GPU sparse voxels (**`NVIDIA fVDB`** + **`NVIDIA nvblox`**) replacing CPU Open3D for finer hero resolution (`0.5–1.0 cm`), ESDF robot collision fields, and native OpenUSD export — paired with **Multi-View 3D Foundation Models (`VGGT`/`MASt3R` + `Hunyuan3D-2mv`/`TRELLIS` Multi-View on `GPU0` 96 GB)** to reconstruct watertight, high-detail bronze statues (*Justice* & *Reason*) locked to real 4K silhouettes and pedestals.
-- **E.2**: Inverse rendering (**`NVIDIA DiffusionRenderer`** + **`NVIDIA nvdiffrecmc`** + `xatlas`/`nvdiffrast`) replacing flat vertex colors with **4K lighting-free PBR UV maps (`Albedo`, `Roughness`, `Metallic`, `Normal`) + solved HDR environment lighting** (`OpenPBR` / `MaterialX`).
-- **E.3**: Hybrid RTX Ray Tracing (**`NVIDIA NuRec` + `3DGRT` / `3DGUT`**) assembling a layered **SimReady OpenUSD (`straus_memorial_simready.usdc`)** stage combining near-field PBR/PhysX geometry with far-field ray-traced Gaussians for **Omniverse RTX (`ovrtx`) / Isaac Sim**.
+To guarantee rapid, deadlock-free delivery on **Blackwell (`sm_120`, CUDA 12.8, PyTorch `2.9.1+cu128`)**, Phase E uses a **strict 3-venv MVP critical path** that produces a complete, Isaac Sim-ready **`.usdc` + `< 25 MB` `viser` `.glb` PBR digital twin** first, followed by **Phase E.4 (Optional Post-MVP Upgrades)** once the MVP passes `viser` and Isaac Sim validation:
+
+- **MVP Venv 1 — `/opt/venv` (Existing, Untouched — `GPU1`)**: `gsplat==1.6.0` (`3DGS` / `2DGS` / `3DGUT` / LiDAR), `viser==1.1.1`, `trimesh==5.2.2`, `pycolmap==4.2.1`.
+- **MVP Venv 2 — `gsplat_3dgs/tools/simready/.venv` (`GPU0`/`GPU1` + CPU)**: `torch==2.9.1+cu128`, `usd-core==26.11` (`pxr`), `xatlas==0.0.11`, `pygltflib==1.16.5`, `open3d==0.20.0` (CPU only), `scipy` (solid-filled signed 5 cm 3D ESDF), **`OpenEXR>=3.3`** (prebuilt binary wheel, zero `libopenexr-dev`), `diffusers` (`Marigold-IID` appearance + lighting + `Marigold-Normals`), and **`nvdiffrast` pure-CUDA `RasterizeCudaContext`** (zero EGL/OptiX/OpenEXR headers!) for custom differentiable GGX/IBL inverse PBR + direct `gsplat .ply` → OpenUSD `ParticleField` export.
+- **MVP Venv 3 — `gsplat_3dgs/tools/mv3d/.venv` (`GPU0` 96 GB)**: `torch==2.9.1+cu128`, **`VGGT-1B`** (in `<= 24`-view `mode="pad"` sub-batches across RGB + border-cropped B&W HABS `DC-860`) + HABS-only free-`cy` BA + **co-equal Track 2A (`VGGT` + Screened Poisson + `nvdiffrast` silhouette refinement) vs. Track 2B (cardinal-only shape-only `Hunyuan3D-2mv`)** for watertight bronze statue geometry.
+- **Phase E.4 (Optional Post-MVP Upgrades — Strictly Decoupled)**: `NVIDIA fVDB` (CloudFront `cu128` wheels or host build), host `NVIDIA nvblox` container (**Ubuntu 24.04 / Isaac ROS 4.x** for `sm_120`), gated `NVIDIA DiffusionRenderer` (requires `HF_TOKEN`), Isaac Sim 5.x legacy NuRec `.usdz` packaging, and `nv-tlabs/3dgrut` OptiX ray-traced retrain.
 
 ---
 
-## 1. Live Codebase, Dependency & Runtime Compatibility Audit (`Blackwell sm_120` / `cu128`)
+## 1. Live Codebase, Header & Runtime Compatibility Audit (`Blackwell sm_120` / `cu128`)
 
-Every package and system library below was verified directly inside this devcontainer and against live PyPI / upstream metadata.
+Every library, system header, PyPI wheel, and `gsplat` API constraint below was verified directly on disk.
 
 ### 1.1 Already Available in Current Repo & `/opt/venv` (Zero Changes Needed)
 
-| Component | Verified State | Role in Phase E |
+| Component | Verified On-Disk State | Exact API Constraints & Role in Phase E |
 | :--- | :--- | :--- |
-| **`gsplat==1.6.0`** + **`torch==2.9.1+cu128`** | Installed in `/opt/venv` (`sm_120` verified) | Native **`3DGUT`** (`with_ut=True, with_eval3d=True`, fisheye & rolling shutter in [`gsplat/rendering.py`](../../../gsplat/rendering.py)), native **LiDAR ray/azimuth kernels** ([`gsplat/cuda/_lidar.py`](../../../gsplat/cuda/_lidar.py)), native **`camera_model="ortho"`**, patched **`2DGS`** ([`examples/simple_trainer_2dgs.py`](../../../examples/simple_trainer_2dgs.py)). |
-| **`viser==1.1.1`** + **`trimesh==5.2.2`** | Installed in `/opt/venv` | Fast interactive WebGL2 viewer (`:8080`) with native **`add_glb`, `add_mesh_trimesh`, `add_gaussian_splats`, `set_environment_map`, `configure_environment_map`**, and directional/point/spot/rectarea lights. |
-| **OpenGL / EGL / Vulkan Runtime** | `libEGL_nvidia.so.595.112.07`, `libGL.so.1`, `libGLEW.so.2.2`, `/usr/bin/vulkaninfo` present | Supports headless GPU EGL rasterization for `nvdiffrast` and `nvdiffrecmc` inside isolated venvs without needing an X11 display. |
-| **Existing Phase C/D Assets on Disk** | `straus_permanent_static_10yr_enu.npz` (`212,654` pts), `straus_ortho_clean_8cm.tif`, `data/dji_0492_dense_undistorted` (`374` frames + `masks/`), `straus_gtc26_metric_enu.ply`, `straus_gtc26_2dgs_tsdf_metric_enu.ply`, `openusd_nurec_spec.json` | Direct Metric ENU inputs for E.0–E.3 (zero re-registration required; exact `EPSG:26985` + NOAA `GEOID18` origin already locked to `8.32 cm` RMSE). |
+| **`gsplat==1.6.0`** + **`torch==2.9.1+cu128`** | Installed in `/opt/venv` (`sm_120` verified) | - Native **`3DGUT`** ([`gsplat/rendering.py`](../../../gsplat/rendering.py)): `with_ut=True, with_eval3d=True` **strictly requires `rasterize_mode="classic"`** (raises `ValueError` on `"antialiased"`).<br>- Native **spinning LiDAR** ([`gsplat/cuda/_lidar.py`](../../../gsplat/cuda/_lidar.py), enforced in `gsplat/cuda/csrc/Rendering.cpp`): requires **`with_ut=True, with_eval3d=True, rasterize_mode="classic", global_z_order=False, render_mode="RGB-Ed"`** (or `"Ed"`), **`camera_model="lidar"`**, and `lidar_coeffs=RowOffsetStructuredSpinningLidarModelParametersExt(...)`.<br>- Native **`camera_model="ortho"`** and patched **`2DGS`** ([`examples/simple_trainer_2dgs.py`](../../../examples/simple_trainer_2dgs.py)). |
+| **`viser==1.1.1`** + **`trimesh==5.2.2`** | Installed in `/opt/venv` | Interactive WebGL2 viewer (`:8080`, **defaults to `+Z`-up**, hard **`50 MB` WebSocket frame limit** at `viser/infra/_infra.py:845`) with `add_glb()`, `add_mesh_trimesh()`, `add_gaussian_splats()`, directional/point/spot/rectarea lights, and **`configure_environment_map()`** (`set_environment_map()` is deprecated; accepts **only** its 10 built-in HDR presets: `apartment`, `city`, `dawn`, `forest`, `lobby`, `night`, `park`, `studio`, `sunset`, `warehouse` — not custom `.exr/.hdr` files). |
+| **Verified Missing Dev Headers & Encoders in DevContainer** | Confirmed absent: `/usr/include/EGL/egl.h`, `/usr/include/OpenEXR/ImfRgbaFile.h`, `/usr/include/tbb/tbb.h`, `/usr/include/blosc.h`, proprietary `optix.h`; `cv2==5.1.0` built with `OpenEXR: NO`; `docker`, `usdview`, `usdrecord`, `blender` absent | Dictates **pure-CUDA `nvdiffrast` `RasterizeCudaContext`**, prebuilt **`OpenEXR>=3.3`** binary wheel in Venv 2, raw `UsdShade` MaterialX authoring (no `UsdMtlx`), and host-only deferral in E.4. |
+| **Verified Phase C/D Assets on Disk** | `data/dji_0492_dense_undistorted` (`374` undistorted **`1893×1065`** frames + `masks/`), `data/geoint/chronological/straus_permanent_static_10yr_enu.npz` (`212,654` pts), `results/dji_0492_phase_c_geoint/geoint_transform.json` (`hero_sign_bbox_enu_min`, `hero_sign_bbox_enu_max`, `hero_sign_corners_enu`), `results/dji_0492_phase_c_geoint/export/straus_gtc26_metric_enu.ply`, `results/dji_0492_phase_d1_2dgs_30k/ckpts/ckpt_29999.pt` | Exact Metric ENU (`EPSG:26985` + NOAA `GEOID18`, `8.32 cm` ICP RMSE) already locked. *(Do NOT reuse `tsdf_views/` directly — those are half-res `532×946` `float16` normalized COLMAP depths without alpha; re-render full-res `float32` Metric ENU in Step `E.1A-0`!)* |
 
-### 1.2 Missing Dependencies & Isolation Strategy (Strict `/opt/venv` Non-Mutation)
+### 1.2 MVP Dependencies (3-Venv Critical Path) vs. Deferred Phase E.4 Upgrades
 
-| Package / Stack | Verified Availability (`cp311` / `cu128` / `sm_120`) | Target Isolation Environment | Notes & Risks |
-| :--- | :--- | :--- | :--- |
-| **`usd-core==26.11` (`pxr`)** | **Verified PyPI `cp311-manylinux_x86_64` wheel** | `gsplat_3dgs/tools/simready/.venv` | Enables native `.usdc` / `.usdz` authoring (`UsdGeom`, `UsdShade`, `UsdPhysics`, `UsdLux.DomeLight`, `MaterialX` bindings) directly inside container! |
-| **`xatlas==0.0.11`** + **`pygltflib==1.16.5`** | **Verified PyPI `cp311-manylinux_x86_64` wheels** | `gsplat_3dgs/tools/simready/.venv` | Fast UV unwrapping + `.glb` PBR export for `viser` interactive preview. |
-| **`nvdiffrast`** + **`tiny-cuda-nn`** + **`nvdiffrecmc`** | **Not on PyPI** — build from GitHub source with `nvcc 12.8`, `TORCH_CUDA_ARCH_LIST="12.0"` | `gsplat_3dgs/tools/simready/.venv` (pinned `torch==2.9.1+cu128`) | Uses container `libEGL_nvidia.so` + CUDA 12.8. `nvdiffrecmc` runs in `16–24 GB` VRAM (fits on `GPU1` or `GPU0`). |
-| **`NVIDIA DiffusionRenderer`** (`nv-tlabs/cosmos-transfer1-diffusion-renderer`) | GitHub + HuggingFace weights; needs **`>= 48 GB` VRAM** | `gsplat_3dgs/tools/diffusion_renderer/.venv` (`GPU0` **96 GB RTX PRO 6000**) | Upstream tested on PyTorch 2.4 (`cu121`), so run isolated on `torch==2.9.1+cu128` (Blackwell requires `cu128` for `sm_120`) with a mandatory 1-frame smoke gate. |
-| **Multi-View 3D Foundation Models (`VGGT` / `MASt3R` + `Hunyuan3D-2mv` / `TRELLIS`)** | Open-weights PyTorch (`cu128`) + HuggingFace checkpoints (`12–32 GB` VRAM) | `gsplat_3dgs/tools/mv3d/.venv` (`GPU0` **96 GB RTX PRO 6000**) | Cross-epoch pose/depth registration across B&W HABS + color OSINT + DJI frames (`VGGT`/`MASt3R`) and watertight multi-view statue mesh synthesis (`Hunyuan3D-2mv`/`TRELLIS`), strictly gated by real-photo silhouette IoU (`>= 0.85`). |
-| **`NVIDIA fVDB` (`fvdb-core==0.7.0` / `fVDB-Reality-Capture`)** | PyPI has source `fvdb_core-0.7.0.tar.gz` only (no `cu128` `x86_64` wheel on PyPI yet) | `gsplat_3dgs/tools/fvdb/.venv` (source build via `nvcc 12.8`, `TORCH_CUDA_ARCH_LIST="12.0"`) **or** host sibling container | Verify C++/CMake headers (`libtbb-dev`, `libblosc-dev`, `libboost-iostreams-dev`); if system `-dev` libs are absent in devcontainer, execute in a host-built `cu128` sibling Docker container (same pattern as Phase D.2). |
-| **`NVIDIA nvblox`** (`nvidia-isaac/nvblox`) | C++/CUDA CMake library (`nvblox_torch`) + ROS 2 / Isaac Sim integration | **Host-executed sibling container** (`gsplat_3dgs/tools/nvblox/Dockerfile.blackwell_cu128`) | Requires CMake/glog/gflags/Eigen/SQLite `-dev` packages; keeps devcontainer lean and outputs `.ply` collision mesh + `.npz`/`.nvblx` ESDF grids onto shared `/mnt/models_fast/gsplat/`. |
-| **`NVIDIA 3DGRT / 3DGUT` (`nv-tlabs/3dgrut`)** | Explicitly supports **CUDA 12.8+ / Blackwell `sm_120`**, PyTorch 2.x, `16–24 GB` VRAM | `gsplat_3dgs/tools/3dgrut/.venv` (or host container if OptiX SDK header required) | OptiX 8+ headers required for `3DGRT` BVH ray tracing; `gsplat` already runs `3DGUT` natively without OptiX. |
-| **Omniverse RTX (`ovrtx` / Isaac Sim 5.x / `usdrecord`)** | **Not installed inside this devcontainer** (`docker`, `usdview`, `usdrecord`, `blender` all absent) | **Host workstation / Host NGC Isaac Sim container** mounting `/mnt/models_fast/gsplat` | Required for final RTX Path Traced validation, `NuRec` ParticleField hybrid ray tracing, and PhysX 5 robot simulation. |
+| Tier | Package / Tool | Verified Blackwell `cu128` Path | Target Environment | Smoke Gate & Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| **MVP** | **`usd-core==26.11` (`pxr`)**, **`xatlas==0.0.11`**, **`pygltflib==1.16.5`**, **`open3d==0.20.0` (CPU)**, **`scipy`**, **`OpenEXR>=3.3`** | Verified PyPI `cp311-manylinux_x86_64` binary wheels (`pip install --only-binary=OpenEXR "OpenEXR>=3.3"`) | `gsplat_3dgs/tools/simready/.venv` | Never call `o3d.core.Device("CUDA:0")` (no `sm_120` cubins). Never `import UsdMtlx` (stripped from PyPI `usd-core`). Mandatory `.exr` float32 write/read smoke test. |
+| **MVP** | **`nvdiffrast`** (pure-CUDA `RasterizeCudaContext`) + custom PyTorch GGX/IBL PBR optimizer | Source build from latest `NVlabs/nvdiffrast` `main` (`pip install --no-build-isolation`, `nvcc 12.8`, `TORCH_CUDA_ARCH_LIST="12.0"`, **zero** EGL/OptiX/OpenEXR headers) | `gsplat_3dgs/tools/simready/.venv` | Mandatory 5-sec smoke test of `dr.rasterize()` at `(1065, 1893)` (pad to `(1072, 1904)` div-by-8 with preserved `K` & crop back if required; cap single-pass at `<= 2048`). |
+| **MVP** | **`diffusers`** + **`Marigold-IID`** (`prs-eth/marigold-iid-appearance-v1-1` & `marigold-iid-lighting-v1-1`) + **`Marigold-Normals`** (`prs-eth/marigold-normals-v1-1`) | Pure PyTorch `cu128`, **ungated** HuggingFace weights, zero `apex`/`transformer-engine` | `gsplat_3dgs/tools/simready/.venv` (`GPU0`) | `Marigold-IID` outputs albedo (sRGB), roughness, metallicity, shading/residual (**not** normals); `Marigold-Normals` outputs OpenGL camera-space normals (`+Y up, +Z toward viewer`). |
+| **MVP** | **`VGGT-1B`** + **shape-only `Hunyuan3D-2mv`** (`einops`, `diffusers`, `transformers`, `omegaconf`, `scikit-image`, `pymcubes`, `trimesh`) | Pure PyTorch `cu128`; shape-only `Hunyuan3D-2mv` needs **zero** custom CUDA extensions (pass SAM 2.1 RGBA cutouts directly to bypass `rembg`) | `gsplat_3dgs/tools/mv3d/.venv` (`GPU0` 96 GB) | Research NC license on `VGGT-1B` (`facebook/VGGT-1B-Commercial` is manually gated); `TRELLIS` dropped (`6` fragile `sm_120` extensions). |
+| **E.4 (Optional)** | **`NVIDIA fVDB`**, **`NVIDIA nvblox`** (Ubuntu 24.04 / Isaac ROS 4.x), **`NVIDIA DiffusionRenderer`** (`HF_TOKEN`), **Isaac Sim 5.x NuRec `.usdz`**, **`nv-tlabs/3dgrut`** | Host containers / gated weights strictly decoupled from MVP | Host shell / Phase E.4 venvs | Optional post-MVP upgrades only after the 3-venv MVP passes `viser` & Isaac Sim validation. |
 
 ---
 
-## 2. Visualization Architecture: Can We Keep Using `viser` or Do We Need Omniverse RTX (`ovrtx`)?
+## 2. Visualization Architecture: `viser` (`:8080`) vs. Headless `nvdiffrast` vs. Omniverse RTX (`ovrtx`)
 
-**Short Answer: We use BOTH in a 3-Tier Visualization Strategy.** `viser` (`1.1.1`) stays our fast, zero-friction interactive workbench inside the devcontainer on `:8080`, while **Omniverse RTX (`ovrtx` / Isaac Sim)** is strictly required for true RTX hardware path tracing, OpenUSD `MaterialX/OpenPBR`, `NuRec`/`3DGRT` secondary rays, and PhysX robotics sensors.
+**Answer: Use a 3-Tier Visualization Strategy.** `viser 1.1.1` remains our instant interactive workbench inside this devcontainer on `:8080`, while **Omniverse RTX (`ovrtx` / Isaac Sim)** on the host executes full hardware RTX Path Tracing, OpenUSD `MaterialX/OpenPBR`, `NuRec` hybrid secondary rays, and PhysX 5 robot simulation.
 
-### Capability Matrix: `viser` vs. Headless `nvdiffrecmc` vs. Omniverse RTX (`ovrtx` / Isaac Sim)
-
-| Capability | Tier A: `viser 1.1.1` (In Container `:8080`) | Tier B: Headless `nvdiffrast` / `nvdiffrecmc` (In Container `GPU0/1`) | Tier C: Omniverse RTX (`ovrtx` / Isaac Sim on Host) |
+| Capability | Tier A: `viser 1.1.1` (In Container `:8080`) | Tier B: Headless `nvdiffrast` GGX/IBL (In Container `GPU0`) | Tier C: Omniverse RTX (`ovrtx` / Isaac Sim on Host) |
 | :--- | :---: | :---: | :---: |
-| **Interactive 3DGS / 2DGS Viewing** | **Yes** (`simple_viewer.py`, `245 FPS`) | Offline render only | **Yes** (`NuRec` / `3DGRT` / `3DGUT` USD) |
-| **UV-Textured PBR Mesh (`.glb`: Albedo/Rough/Metal/Normal)** | **Yes** (`scene.add_glb()`, Three.js WebGL2 PBR) | **Yes** (Monte Carlo path tracing) | **Yes** (`OpenUSD` `MaterialX / OpenPBR`) |
-| **Interactive HDR Environment Map + Movable Lights** | **Yes — Approximate WebGL2 IBL** (`set_environment_map`, `add_light_*`) | **Yes — Physically Accurate Monte Carlo** | **Yes — Real-Time RTX Hardware Path Tracing** |
-| **Overlay 3DGS + PBR Mesh + 10-Yr LiDAR + ESDF Slices** | **Yes** (single Python script on `:8080`) | No (batch proof sheets) | **Yes** (layered USD sublayers) |
-| **True RTX Secondary-Bounce GI, Wet Reflections & Dynamic Robot Shadows** | **No** (WebGL2 rasterizer only) | **Yes** (offline single-bounce/MC proof) | **Yes** (full RTX Path Tracer) |
-| **Hybrid `NuRec` (`3DGRT` Ray-Traced Gaussians + PBR Mesh)** | **No** | **No** | **Yes** (native Omniverse / Isaac Sim) |
-| **Native `.usdc` Loading, PhysX 5 Collisions, RTX LiDAR & Robot Sensors** | **No** | **No** | **Yes** (Isaac Sim / Isaac Lab) |
-
-### Concrete Visualization Workflow
-1. **Day-to-Day Iteration (`Tier A` — `viser` on `:8080`)**: Build a lightweight `examples/simready_viewer.py` (or standalone script in `gsplat_3dgs/tools/simready/`) using `viser 1.1.1` that loads our UV-baked PBR `.glb` + selectable `.hdr` dome + movable spotlight + toggleable Phase C 3DGS / Stage 1 LiDAR / `nvblox` ESDF collision slices. Works immediately over host-network `:8080` with zero Omniverse install!
-2. **Automated Quantitative Relighting Gates (`Tier B` — Headless GPU Path Tracer)**: Every PBR bake must pass an automated 4-HDR Monte Carlo proof sheet (`media/phase_e2_hdr_relighting_audit.jpg`: Overcast DC, Midday Sun, Golden Hour, Night + Robot Headlight) inspected visually before export.
-3. **Final Robotics & RTX Path-Tracing Validation (`Tier C` — Host `ovrtx` / Isaac Sim)**: Open `straus_memorial_simready.usdc` on the host in **NVIDIA Isaac Sim / Omniverse USD Composer (`ovrtx`)** to validate RTX Path Tracing, `NuRec` hybrid secondary rays, PhysX wheel/foot contact on the fountain plaza & 14th St curb, and synthetic RTX LiDAR / RGB camera streams.
+| **Interactive 3DGS / 2DGS Viewing** | **Yes** (`simple_viewer.py`, `245 FPS`) | Offline render only | **Yes** (OpenUSD `ParticleField` / `NuRec`) |
+| **UV-Textured PBR Mesh** | **Yes — Dedicated `< 25 MB` Preview `.glb`** (`1K–2K` WebP/JPEG, `<= 150k` tris, loaded with `wxyz=(0.70710678, 0.70710678, 0, 0)` so Y-up `.glb` stands upright in `viser`'s `+Z`-up world!) | **Yes — Full `4K` Textures** (differentiable GGX/IBL shader) | **Yes — Full `4K` External `./textures/*.png`** (`MaterialX / OpenPBR` + `UsdPreviewSurface`) |
+| **Interactive Lighting / HDR Preview** | **Yes — 10 Built-In HDR Presets** (`configure_environment_map()` + movable lights; no custom `.exr`) | **Yes — Arbitrary Custom `.exr` HDRIs** (Overcast, Noon, Golden Hour, Night + Robot Headlight) | **Yes — Real-Time Hardware RTX Path Tracing** (custom `.exr` `UsdLux.DomeLight_1`) |
+| **Overlay PBR Mesh + 3DGS + 10-Yr LiDAR + ESDF Slices** | **Yes** (single script `examples/simready_viewer.py` on `:8080`, co-registered in ENU `+Z`-up) | Batch proof sheets | **Yes** (layered USD sublayers) |
+| **RTX Multi-Bounce GI, Wet Reflections, PhysX 5 Collisions & Synthetic Robot Sensors** | **No** (WebGL2 rasterizer only) | **No** (direct/IBL shading only) | **Yes** (full Isaac Sim / Isaac Lab) |
 
 ---
 
-## 3. Phase E.0: Pedestrian & Vehicle Removal + Multi-Source OSINT Targeted Reconstruction (Road, Fountain & Statues)
-
-Before converting geometry into voxels and PBR materials, we fix the **root data bottlenecks**: removing dynamic pedestrians/vehicles permanently and injecting high-resolution open-source geospatial and archival photography into the three lowest-resolution regions.
+## 3. Phase E.0: Pedestrian & Vehicle Removal + Multi-Source OSINT Targeted Reconstruction (`DONE & AUDITED`)
 
 ### 3.1 Chronological Pedestrian, Vehicle & Sky-Clutter Eradication
-- **Multi-Epoch Static Truth Mask**: Combine our verified Stage 1 **5-epoch DC LiDAR consensus** (`2015–2024`, `>= 4/5` epochs, `212,654` pure architectural points) + **multi-epoch DC orthophoto temporal median** (expanding from 3 epochs to **6 leaf-off spring epochs: `2013, 2015, 2017, 2019, 2021, 2023`** over `Planimetrics_2023` roads/sidewalks) + **SAM 2.1 video-tracked dynamic masks** (`data/dji_0492_dense_undistorted/masks/`).
-- **Exact Defect Targets**:
-  - **`D2` (14th St NW moving traffic streaks & parked black tour bus)**: Zero out all handheld splats/depths inside `Planimetrics_2023 [10] Roads` where height `0.15 m < Z_above_road < 4.0 m` and Stage 1 5-epoch occupancy `< 4/5` (100% vehicles/pedestrians removed; static traffic poles & street lamps protected via `Transportation_Signs_Signals_Lights [90, 94, 170]`).
-  - **`D1` (Elevated sky-card cloud `Y ∈ [-35, -18], Z ∈ [6, 22]`)**: Strip near-field sky cards cleanly in the OpenUSD/mesh pipeline and replace with a physically based **`UsdLux.DomeLight` HDR sky dome**!
-  - **`Class B` Hero Protection**: Preserve the exact 3D DBSCAN bounding volume of **`GTC26`** (`hero_sign_bbox_enu` in `geoint_transform.json`) so chronological filtering never touches the December 2026 sign.
+- **Multi-Epoch Static Truth Mask**: Combines our Stage 1 **5-epoch DC LiDAR consensus** (`2015–2024`, `>= 4/5` epochs, `212,654` pure architectural points) + **clean 5-epoch DC orthophoto temporal median** (`2013, 2017, 2019, 2021, 2023` — `2015` rush-hour gridlock visually rejected) over `Planimetrics_2023` roads/sidewalks + **SAM 2.1 video-tracked dynamic masks** (`data/dji_0492_dense_undistorted/masks/`).
+- **Exact Defect Targets & Hero Protection**:
+  - **`D2` (14th St NW traffic streaks & parked black tour bus)**: Zero out all handheld depths/splats inside `Planimetrics_2023 [10] Roads` where `0.15 m < Z_above_road < 4.0 m` and Stage 1 5-epoch occupancy `< 4/5` (protecting static lamps/signals via `Transportation [90, 94, 170]`).
+  - **`D1` (Elevated sky-card cloud `Y ∈ [-35, -18], Z ∈ [6, 22]`)**: Strip near-field sky cards cleanly and replace with `UsdLux.DomeLight_1` HDR sky domes.
+  - **`Class B` Hero Protection**: Preserve the exact 3D bounding volume of **`GTC26`** using the actual verified keys in `results/dji_0492_phase_c_geoint/geoint_transform.json`: **`hero_sign_bbox_enu_min`**, **`hero_sign_bbox_enu_max`**, and **`hero_sign_corners_enu`**.
 
-### 3.2 Live-Verified OSINT Sources for Road, Fountain & Statues
+### 3.2 Live-Verified OSINT Sources & Curated On-Disk Archive (`gsplat_3dgs/data/geoint/phase_e_osint/`)
 
-Every open-source data feed below was **live-probed** over `38.8938362° N, -77.0316168° E` and requires passing a mandatory visual inspection sheet (`media/phase_e0_osint_validation_sheet.jpg`) before ingestion:
+| Target Region | Verified On-Disk OSINT Assets (`osint_manifest.json` + `extra_osint_manifest.json`) | Reconstruction Role |
+| :--- | :--- | :--- |
+| **1. 14th St NW Roadway & Streetscape** | - **`DC Planimetrics_2023`** (`[1]` 4 buildings, `[3]` 12 curbs, `[5]` 2 grates, `[10]` 8 roads, `[11]` 10 sidewalks, `[14]` waterbody)<br>- **`DC Transportation`** (`[90]` 18 street lights, `[94]` 3 traffic poles, `[170]` 2 traffic signals)<br>- **`DC Urban_Tree_Canopy/23`** (`10` individual `UFA Street Trees`) & **`Elevation`** (`3` breaklines, `26` spot elevations, `13` `0.6 m` contours)<br>- **Clean 5-Epoch `8 cm` DC Ortho Median** (`straus_ortho_6epoch_clean_8cm.tif`, `2013/2017/2019/2021/2023`) + **`USGS NAIP` `30 cm`** (`400 m` block) | `1–2 cm` geospatial precision on the `~15 cm` 14th St NW curb step for robot wheel physics, 100% car-free road/crosswalk diffuse albedo prior, exact lamp/pole/tree placements. |
+| **2. Oscar Straus Memorial Fountain & Behind-Fountain Corridor (`D3`)** | - **3 Empty, Crowd-Free Fountain Views**: `#17` (`HABS DC-860-3` top-down survey, `3840×2757` `.jpg`, `[GEOM-BW]`), `E11` (`HABS DC-860` straight-on empty fountain, `3840×2717` `.jpg`, `[GEOM-BW]`), `E17` (`3000×3000` PD `[OK-RGB]` empty fountain + archway)<br>- **1 Bronze Memorial Plaque**: `#06` (`3240×4320` PD `[OK-RGB]`) | Enforces concentric 3-tier marble fountain geometry & flat granite corridor behind the fountain (`D3`), filling occluded interior tiers. |
+| **3. North & South Heroic Bronze Statues** (*Liberty of Worship / Justice* & *The Voice of Reason*) | - **North Statue (*Justice*) — 12 Verified Views**: `9 [OK-RGB]` (`#02–#05`, `#07`, `#12–#14`, `#18`, including 3 Carol M. Highsmith `LCCN2013634588–590` stored locally as `3840 px` `.jpg`s) + `3 [GEOM-BW]` HABS `DC-860` (`E13`, `E15`, `E16` 3/4 SW oblique)<br>- **South Statue (*Reason*) — 6 Verified Views**: `4 [OK-RGB]` (`#08`, `#09`, `#15–#16`, including 2 Highsmith `LCCN2013634591–592` stored locally as `3840 px` `.jpg`s) + `2 [GEOM-BW]` HABS `DC-860` (`E12`, `E14` large-format close-up) | **~20×–30× resolution jump** over DJI frames (`~110 px` med @ `22–24 m`, `3/12` azimuth sectors, `5–7` LiDAR pts) covering **both West/front AND East/back faces** for Phase E.1B + E.2. |
+| **4. Wide Curved Reagan Building Facade & 14th St Context** | - **4 Wide Color Views (`[OK-RGB]`)**: `#10`, `#11` (`3000×4000` EXIF-transposed plaza/facade), `E18` (`2954×2025` full curved upper facade + roof), `E19` (`2272×1704` 14th St curb, lamps & facade) | Guides the coarse `10 cm` relightable upper Reagan Building PBR shell (`Z = 10.0–42.7 m`) so Night + Robot Headlight relighting has zero floating daytime backdrop! |
 
-| Target Region (Current Weakness) | Live-Verified Open-Source Intelligence (OSINT) Sources | Direct Inspection / API Access | Reconstruction Role |
-| :--- | :--- | :--- | :--- |
-| **1. 14th St NW & Pennsylvania Ave Roadway + Streetscape** *(Traffic streaks, blurry curb, missing lamps/signals)* | - **DC OCTO `Planimetrics_2023`**: `[3] Curb`, `[5] Grates`, `[10] Roads`, `[11] Sidewalks`, `[13] Traffic Barrier`, `[1] Building Footprints`<br>- **DC `Transportation_Signs_Signals_Lights`**: `[88] Specialty Lighting`, `[90] Street Lights`, `[94] Traffic Pole`, `[170] DDOT Traffic Signals`<br>- **DC `Elevation_WebMercator`**: `[0] Topography Breaklines`, `[1] Spot Elevations`<br>- **6-Epoch DC `8 cm` Ortho Median** (`2013–2023`) + **`USGS NAIP`** (`30 cm` multispectral context) + **OSM** lane/crosswalk geometry | - `https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Planimetrics_2023/MapServer`<br>- `https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Transportation_Signs_Signals_Lights_WebMercator/MapServer`<br>- `https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Elevation_WebMercator/MapServer`<br>- `https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer` | Crisp CAD-sharp curb breaklines (`1–2 cm` step height for robot wheel physics!), car-free asphalt + crosswalk albedo, exact street-lamp/signal/bollard placements, and clean roadway plane free of `D2` streaks. |
-| **2. Oscar Straus Memorial Fountain & Behind-Fountain Corridor (`D3`)** *(Grazing-angle paver smear, occluded basin interior)* | - **Library of Congress `HABS DC-860-3.tif`** (high-angle architectural survey looking straight down into the 3-tiered marble fountain & both pedestals!)<br>- **Wikimedia Commons** (`Oscar Straus Fountain and Statues`, `Ronald Reagan Building (2013) - 2/3`, `Classic d.c.`)<br>- **DC 5-Epoch Static LiDAR** + **Phase D.1 2DGS median depths** | - `https://commons.wikimedia.org/wiki/Category:Oscar_Straus_Memorial` *(18 verified open files)*<br>- Direct HABS survey: `File:View_looking_down_to_the_Oscar_S._Straus_Memorial_Fountain..._HABS_DC-860-3.tif` | Enforces exact concentric circular fountain geometry & flat granite plaza plane behind the fountain (`D3`), filling the occluded upper fountain bowl & inscription (*"Statesman, Author, Diplomat"*). |
-| **3. North & South Heroic Bronze Statues** (*Liberty of Worship / Justice* & *The Voice of Reason* by Adolph Weinman — *currently blurry/under-observed at edges of DJI walk*) | - **6 Ultra-High-Res Library of Congress Carol M. Highsmith `.tif` Close-Ups** (Public Domain on Wikimedia Commons!):<br>  • *Liberty of Worship / Justice* (North): `LCCN2013634588.tif`, `LCCN2013634589.tif`, `LCCN2013634590.tif`<br>  • *The Voice of Reason* (South): `LCCN2013634591.tif`, `LCCN2013634592.tif`<br>- **7+ Multi-Angle Wikimedia CC Close-Ups**: `DSC08489.JPG`, `2245030.jpg`, `2245031.jpg` (*Justice*), `2245028.jpg`, `2245029.jpg` (*Reason*), `DSC08487.JPG` (plaque) | - `https://commons.wikimedia.org/wiki/Category:Oscar_Straus_Memorial` | **Cross-epoch relocalization & high-res sub-asset reconstruction**: Register verified high-res PD/CC photos into our ENU SfM rig via `SuperPoint + LightGlue` / `pycolmap` (rejecting any image with reprojection error `> 2.0 px` or inconsistent lighting) to boost bronze sculptural geometry (`0.5 cm` voxels) and `4K` patina/bronze PBR textures! |
-| **4. Optional Future Drone / Satellite Expansion** | - OpenAerialMap / USGS 3DEP / Mapillary API v4 (with free token) / user-captured DJI drone nadir+oblique flight | Modular ingestion folder `data/geoint/osint_extra/` | Drop-in registration via the exact same `SuperPoint + LightGlue` → `geoint_transform.json` ENU pipeline if additional drone or street-level imagery is collected later. |
+### 3.3 Executed Phase E.0 Visual Validation Audit Gallery (`4/4` Sheets Inspected & Verified)
 
-### 3.3 Phase E.0 Executed OSINT Data Acquisition & Visual Validation Audit (`PASS`)
+Visual inspection of all 4 proof sheets below caught and resolved **4 concrete data issues before training**: (1) reclassified `#03` as a crisp *Justice* close-up and rejected B&W `#01`; (2) replaced coarse ANC polygon `Urban_Tree_Canopy/0` with `Urban_Tree_Canopy/23` (`10` individual `UFA Street Trees`); (3) dropped rush-hour gridlock `Ortho 2015` (`MAD = 29.47`) to sharpen 14th St lane lines in the 5-epoch clean median; and (4) purged `32` false-positive Wikimedia/HABS keyword hits while retaining `9` verified Oscar Straus Memorial gems (`E11–E19`).
 
-All open-source datasets were downloaded strictly onto the largest free-space volume (`gsplat_3dgs/data/geoint/phase_e_osint/`, `/mnt/models_fast` — `2.4 TB` free vs. `/` at `98%` full) and cataloged in `osint_manifest.json`. Every dataset was visually inspected via the three proof sheets below **before** entering reconstruction, catching and fixing three real data issues upfront:
-
-1. **Wikimedia Commons & Library of Congress HABS / Highsmith (`18` files downloaded → `16` Accepted Color + `1` Geometry-Only B&W + `1` Rejected B&W)**:
-   - **North Bronze Statue (*Liberty of Worship / Justice*)**: **9 accepted color photos** (`[OK-RGB]`) covering **both West/front AND East/back faces** at up to `6144×4096` Public Domain (`#02`, `#03`, `#04`, `#05`, `#07`, `#12`, `#13`, `#14`, `#18`). Visual audit caught that `#03` (`497295021`) is a close-up of *Justice* rather than a wide fountain shot and reclassified it cleanly.
-   - **South Bronze Statue (*The Voice of Reason*)**: **4 accepted 4K–6K color photos** (`[OK-RGB]`) covering **both West/front AND East/back faces** (`#08`, `#09`, `#15` `5730×3968` PD, `#16` `5872×4032` PD).
-   - **Fountain, Plaque & Plaza**: `#17` (`HABS DC-860-3`, `4951×3555` PD) is an archival **Black & White** high-angle survey → accepted **strictly for geometry/symmetry (`[GEOM-BW]`)**, excluded from RGB/PBR albedo. `#06` (`3240×4320` PD plaque), `#10` & `#11` (`3000×4000` facade/plaza obliques) accepted (`[OK-RGB]`).
-   - **Rejected**: `#01` (`Classic d.c. - Flickr - karmajaxx.jpg`) rejected (`[REJECT]`) — artistic B&W duplicate offering no color/geometry gain over 4K–6K color shots.
+- **Total Curated Ground/Archival Archive**: **26 verified views** (`19 [OK-RGB]` + `7 [GEOM-BW]` HABS `DC-860`: `12` *Justice*, `6` *Reason*, `3` empty fountain, `1` memorial plaque `#06`, `3` plaza/facade, `1` road/facade).
 
 ![Phase E.0 OSINT Audit 1: Wikimedia Commons & Library of Congress Statue, Fountain & Plaza Photography](media/phase_e0_statues_fountain_osint_sheet.jpg)
 
-2. **DC OCTO `Planimetrics_2023`, Streetscape & Elevation GIS + `USGS NAIP` (`15` GeoJSON layers + `400 m` regional block)**:
-   - Verified sub-pixel alignment of `Planimetrics_2023` (`[1]` 4 buildings, `[3]` 12 curbs, `[5]` 2 grates, `[10]` 8 road polygons, `[11]` 10 sidewalks, `[14]` fountain waterbody), `Transportation` (`[90]` 18 street lights, `[94]` 3 traffic poles, `[170]` 2 traffic signals), and `Elevation` (`[0]` 3 breaklines, `[1]` 26 spot elevations, `[10]` 13 `0.6 m` contours) locked to our `EPSG:26985` Metric ENU origin.
-   - **Visual Audit Catch & Fix**: Initial pull of `Urban_Tree_Canopy/0` returned a coarse ANC neighborhood polygon covering the whole block; replaced with **`Urban_Tree_Canopy/23` (`UFA Street Trees`)**, isolating the exact **10 individual street trees** along 14th St NW!
-
 ![Phase E.0 OSINT Audit 2: DC Planimetrics 2023, Streetscape Lights/Trees, 10-Year Static LiDAR + Elevation & USGS NAIP](media/phase_e0_road_planimetrics_gis_sheet.jpg)
-
-3. **6-Epoch DC `8 cm` Roadway Orthophotos (`2013–2023`) & Car-Free Master Synthesis (`straus_ortho_6epoch_clean_8cm.tif`)**:
-   - **Visual Audit Catch & Fix**: Inspecting all 6 epochs side-by-side revealed **`Ortho 2015`** had bumper-to-bumper rush-hour traffic on 14th St NW and dense sidewalk crowds (`MAD = 29.47`, ~2× higher than every other year), softening the road median. Dropping `2015` and fusing the **clean 5-epoch median (`2013, 2017, 2019, 2021, 2023`)** over `Planimetrics_2023` roads/sidewalks eradicated **100% of cars, both white tour buses, and the 2023 tourist group** while keeping double-yellow centerlines and dashed white lane markings crisp (`road MAD = 9.64–15.46`).
 
 ![Phase E.0 OSINT Audit 3: Multi-Epoch 14th St NW Car & Crowd Removal Proof](media/phase_e0_6epoch_road_car_removal_sheet.jpg)
 
-4. **Expanded Uncategorized Wikimedia & Library of Congress HABS `DC-860` Pull (`41` candidates queried → `9` Verified Gems Retained, `32` False Positives Purged)**:
-   - Queried uncategorized Wikimedia full-text searches (`"Oscar Straus"`, `"Voice of Reason" Weinman`, `"Liberty of Worship" Weinman`, `"Ronald Reagan Building" fountain`, `HABS DC-860`) and LOC P&P (noting Openverse v1 now requires OAuth 401; direct Wikimedia/LOC APIs returned the highest-resolution archival scans cleanly).
-   - **Visual Audit Catch & Purge**: Visually inspected all 41 candidates and purged **32 false positives** (Austrian composer Oscar Straus, unrelated `HABS SC-860` / Ellsworth AFB / `Bearing Witness` on Wilson Plaza), retaining **9 pure Oscar Straus Memorial gems (`E11–E19`)**:
-     - **South Statue (*The Voice of Reason*)**: **`E12`** (`1920×2712` HABS `DC-860-8`) & **`E14`** (`3840×2722` HABS `DC-860-9` large-format close-up with crisp inscription) → brings *Reason* from 4 → **6 verified multi-angle high-res views**!
-     - **North Statue (*Liberty of Worship / Justice*)**: **`E13`** (`1920×2695` HABS `DC-860-5`), **`E15`** (`3840×2738` HABS `DC-860-6`), & **`E16`** (`3840×2740` HABS `DC-860-7` new 3/4 SW oblique!) → brings *Justice* from 9 → **12 verified multi-angle high-res views**!
-     - **Crowd-Free Empty Fountain & Wide Curved Facade/Road**: **`E11`** (`3840×2717` HABS straight-on empty fountain, zero people/sign), **`E17`** (`3000×3000` PD **RGB** empty fountain & archway, zero crowds!), **`E18`** (`2954×2025` **RGB** full curved Reagan Building upper facade & roof), and **`E19`** (`2272×1704` **RGB** 14th St NW curb, lamps & traffic signals)!
-   - **Total Curated Phase E.0 Ground/Archival Archive**: **26 verified views** (`19 [OK-RGB]` color + `7 [GEOM-BW]` large-format HABS `DC-860` scans) stored in `gsplat_3dgs/data/geoint/phase_e_osint/{statues_and_fountain,statues_extra_osint}/`.
-
 ![Phase E.0 OSINT Audit 4: 9 Verified Uncategorized Wikimedia & HABS DC-860 Additions (32 False Positives Purged)](media/phase_e0_extra_statues_osint_sheet.jpg)
 
-- **Empirical Coverage Audit (Why Multi-View 3D Foundation Models Are Required for the Statues)**:
-  - Measured directly from our DJI COLMAP poses & 10-year LiDAR: our DJI walk only observed *Justice* at `114 px` median height (`22.4 m` median distance, `3/12` azimuth sectors, `7` LiDAR pts) and *Reason* at `107 px` median height (`24.3 m` median distance, `3/12` azimuth sectors, `5` LiDAR pts).
-  - Our curated 26-image OSINT archive boosts statue resolution by **~20×–30×** and covers **both West/front and East/back faces**, but 6–12 sparse archival views with mixed lighting still have narrow unobserved North/South end-on crevices where classic COLMAP MVS leaves holes — motivating **Phase E.1B (Multi-View 3D Foundation Models)** below.
+---
+
+## 4. Phase E.1: Seam-Free Voxel Geometry, True Signed ESDF (`E.1A`) & Multi-View 3D Foundation Statues (`E.1B`)
+
+### 4.1 Phase E.1A — Full-Res `float32` Metric-ENU Depth Render (`E.1A-0`), Unified CPU `VoxelBlockGrid` & Signed ESDF
+1. **Step `E.1A-0` — Full-Res `1893×1065` `float32` Metric-ENU Depth/Alpha Render (`/opt/venv`, `GPU1`, ~30 s)**:
+   - Do **not** fuse `results/dji_0492_phase_d1_2dgs_30k/tsdf_views/` (which are half-res `532×946`, `float16`-quantized with `0.85–1.70 cm` ULP, normalized COLMAP space, and missing alpha!).
+   - Render `180` evenly spaced views directly from `results/dji_0492_phase_d1_2dgs_30k/ckpts/ckpt_29999.pt` at full **`1893×1065`**, saving exact **`float32` Metric-ENU median depths** (`depth_m = depth_norm * scale_m_per_unit`, zeroed where `alpha < 0.85` or dynamic `masks/` == 0) + exact orthonormalized `w2c_enu` extrinsics onto `results/dji_0492_phase_e_simready/depth_enu_f32/`.
+2. **Unified Zone B+C Hero Plaza, Fountain, Roadway & Lower Facade (`1.5 cm` single grid — ZERO T-junction seams!)**:
+   - Fuse `depth_enu_f32/` in `gsplat_3dgs/tools/simready/.venv` using CPU `o3d.t.geometry.VoxelBlockGrid(..., device=o3d.core.Device("CPU:0"))` with **geometry-only attributes `("tsdf", "weight")` (omit `'color'` — cuts RAM 2.5× since E.2 bakes 4K UV textures!)**, `block_resolution=8, block_count=600_000` (`~2.4 GB` RAM; assert `vbg.hashmap().size() < 0.9 * block_count`), clipped cleanly at **`Z <= 10.0 m`** on the Reagan Building facade.
+   - Anchor flat roadway/plaza zones to continuous planar/breakline ground meshes built from Stage 1's 10-year static LiDAR + `Planimetrics_2023` curb/road polygons (never injecting sparse 25 cm LiDAR points directly into 1.5 cm TSDF voxels).
+3. **Non-Overlapping `10 cm` Upper Ronald Reagan Building Shell (`Z = 10.0–42.7 m`)**:
+   - Extract a clean architectural masonry shell strictly above the **`Z = 10.0 m` breakline** (`Z ∈ [10.0, 42.7] m`, `X ∈ [12, 26] m`) from Stage 1's 10-year static LiDAR + `E18`/`E19` alignment so the full curved facade relights under Night + Robot Headlight with **zero z-fighting** against Zone B+C.
+4. **Separate `0.5 cm` `GTC26` Sign Crop (`hero_sign_bbox_enu_min..max` + `0.4 m` pad)**:
+   - Fused in its own `0.5 cm` geometry-only CPU `VoxelBlockGrid` (`~40 MB` RAM) and exported as a toggleable USD sublayer (`geo_gtc26_variant_pbr.usdc`) resting cleanly on the granite rim (zero T-junctions with the plaza).
+5. **True Signed `5 cm` 3D ESDF & Watertight PhysX Collision Proxy (`scipy.ndimage.distance_transform_edt`)**:
+   - **Free the `1.5 cm` `VoxelBlockGrid` first** to keep peak CPU RAM bounded (`~5–8 GB` peak during `float64` EDT).
+   - Voxelize static architectural meshes onto a `5 cm` occupancy grid (`[-25, +25] × [-25, +25] × [-1, +8] m` = `1000×1000×180`), **explicitly solid-fill** below terrain (`Z <= z_ground(x, y)`) and closed obstacle interiors (pedestals, fountain tiers, building shell via `binary_fill_holes`), and compute a **true signed ESDF**:
+     - `esdf_m = (edt(~solid, sampling=0.05) - edt(solid, sampling=0.05)).astype(np.float32)` (`< 0` inside obstacles/ground, `> 0` in free space; `720 MB` raw, saved compressed to `results/dji_0492_phase_e_simready/physics/straus_esdf_5cm.npz`).
+   - Extract a simplified `~50k`-tri watertight collision proxy (`straus_collision_mesh.ply`).
+
+### 4.2 Phase E.1B — Multi-View 3D Foundation Models (`VGGT-1B` + Co-Equal Track 2A/2B on `GPU0` 96 GB)
+Runs in isolated `gsplat_3dgs/tools/mv3d/.venv` (`CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=0`, 80% VRAM cap):
+1. **Mandatory OSINT Image Pre-Normalization (Before SAM 2.1 or `VGGT-1B`)**:
+   - Apply `PIL.ImageOps.exif_transpose()` (`#10`/`#11`), `.convert("RGB")` (converting all 7 `mode=L` grayscale HABS `DC-860` scans to 3-channel RGB), and **auto-crop black film-holder rebates & white catalog strips** on all 7 HABS scans (logging exact `(x0, y0, w_crop, h_crop)` offsets for principal-point bookkeeping).
+2. **Track 1 — Cross-Epoch Pose & Metric Registration (`VGGT-1B` in `<= 24`-View `mode="pad"` Sub-Batches + Constrained BA)**:
+   - Force **`load_and_preprocess_images(..., mode="pad")`** (never `mode="crop"`, which decapitates portrait statues!) and mathematically unpad predicted `(fx, fy, cx, cy)` back to full-res coordinates.
+   - Run `VGGT-1B` in **3 focused sub-batches of `<= 24` views** anchored to metric DJI frames: *Justice* (`12 + 10 = 22`), *Reason* (`6 + 10 = 16`), Fountain/Facade (`8 + 14 = 22`).
+   - **Gauge-Safe Bundle Adjustment (`< 2.0 px` gate)**: Keep Metric ENU DJI poses & 10-year LiDAR landmarks fixed; lock `(cx, cy)` to calibrated/image-center on DJI & Highsmith DSLR frames; free **`cy` (regularized `cx, cy`) ONLY on the 7 HABS `DC-860` view-camera shift plates** to prevent `fy`/`cy`/pitch collinearity drift!
+3. **Co-Equal Statue Geometry Tracks (Auto-Select Winner Per Statue on Stratified IoU!)**:
+   - **Track 2A — Pure Multi-View Metric Reconstruction (`VGGT-1B` Calibrated Depth + Screened Poisson + `nvdiffrast` Multi-View Silhouette Refinement)**: Run `VGGT-1B` + BA in `gsplat_3dgs/tools/mv3d/.venv`, then hand off calibrated poses/point clouds to `gsplat_3dgs/tools/simready/.venv` for Open3D Screened Poisson + `nvdiffrast` silhouette refinement (avoiding duplicate installs in `mv3d/.venv`). Leverages **ALL 12 *Justice* and 6 *Reason* views** (including 3/4 obliques `E16`, `E14`, and HABS scans) with exact calibrated poses — zero generative hallucination risk!
+   - **Track 2B — Cardinal-Only Shape-Only `Hunyuan3D-2mv`** (zero custom CUDA extensions; pass SAM 2.1 RGBA cutouts directly to bypass `rembg`): Restrict conditioning **strictly to azimuth-verified canonical orthogonal slots within `±15°`** (`{'front', 'back'}` only when no true `90°` side profile exists — **never** feed 3/4 obliques into `left`/`right`!), using vertical-perspective pitch-rectified cutouts.
+   - Rigidly align (`Sim(3)` + ICP) both candidate meshes onto each Metric ENU granite pedestal (`(-0.62, +14.82)` *Justice*, `(-0.20, -16.33)` *Reason*), score both against the **Stratified 2D Silhouette IoU Gate** (**OSINT close-ups `>= 0.88`**, **DJI frames `>= 0.80`**, **worst-view `>= 0.75`**), and promote the higher-IoU watertight mesh into Phase E.2 (always discarding any synthetic textures).
+
+### 4.3 Mandatory Phase E.1 Validation Gate
+- Archive `media/phase_e1_gpu_voxel_audit.jpg` & `media/phase_e1b_statues_3d_foundation_audit.jpg`.
+- **Pass Criteria**: Hero 14 m plaza median error **`<= 10.0 cm`** vs. Stage 1 10-year static LiDAR truth, signed ESDF `< 0` inside ground/pedestals and `> 0` in free space, zero `Z = 10.0 m` facade z-fighting, and stratified statue IoU passing all 3 thresholds.
 
 ---
 
-## 4. Phase E.1: GPU Sparse Voxels (`NVIDIA fVDB` & `nvblox`) Replacing CPU Open3D
+## 5. Phase E.2: Per-Material Decimation, `xatlas` UVs & Pure-CUDA `nvdiffrast` Inverse PBR (Strict 3-Cohort Separation)
 
-### 4.1 `NVIDIA fVDB` (`fvdb-core` / `fVDB-Reality-Capture`) — High-Res Multi-Scale Surface Voxels
-- **Why Replace CPU Open3D**: Our Phase D.1 CPU `VoxelBlockGrid` ran at a uniform `2.5 cm` grid across `16.5 m` radius (`2.10M` tris) — too coarse for the bronze statues, carved granite text, and `GTC26` bevels, yet too heavy to scale to the full `80 m` city block.
-- **Multi-Resolution GPU NanoVDB Strategy (`GPU0` 96 GB)**:
-  1. **Zone A — Hero Sculpture & Pedestals (`0.5 cm` voxels)**: Fuse 2DGS median depths + relocalized HABS/Wikimedia statue views (`MoGe`/`MASt3R` metric depth refined to 10-year LiDAR pedestals) for crisp bronze drapery and `GTC26` typography.
-  2. **Zone B — Oscar Straus Fountain Plaza & 14th St Curb (`1.5 cm` voxels)**: Fuse opaque (`alpha >= 0.85`) 2DGS depths + 10-year permanent static LiDAR + `Planimetrics_2023` curb/road breakline constraints (eliminating grazing paver undulations and `D3` corridor artifacts).
-  3. **Zone C — Reagan Building Lower Facade & Sidewalks (`3.0 cm` voxels)**: Clean architectural masonry up to `Z = 18 m` anchored to 5-epoch static LiDAR.
-- **Build & Fallback Gate**:
-  - Attempt isolated `fvdb-core==0.7.0` source build in `gsplat_3dgs/tools/fvdb/.venv` with `nvcc 12.8` + `TORCH_CUDA_ARCH_LIST="12.0"` (smoke-test `fvdb.GridBatch` TSDF + marching cubes on GPU0).
-  - *Deterministic Fallback*: If `fvdb-core` requires missing system `-dev` headers inside the devcontainer, package `fVDB` alongside `nvblox` in the **host-executed `cu128` sibling Docker container** (same zero-bloat pattern as Phase D.2) — or use GPU `o3d.t.geometry.VoxelBlockGrid(..., device=o3d.core.Device("CUDA:0"))` as an immediate in-container bridge so E.2 is never blocked!
+### 5.1 Explicit Coordinate, Color-Space, Normal-Map & Export Contract
+- **World Coordinates**: All mesh & splat vertices live in **local Metric ENU `(0, 0, 0)`** (`MetersPerUnit = 1.0`, `UpAxis = "Z"`) to preserve FP32 precision; store `T_ecef_from_enu_row_major`, `EPSG:26985`, and NOAA `GEOID18` (`N = -32.0842 m`) in USD `customLayerData`.
+- **Linear Radiometry & Normal-Map Contract**:
+  - Decode all DJI/OSINT supervision images and `Marigold-IID` sRGB albedo **sRGB → linear** before differentiable GGX/IBL rendering; re-encode **linear → sRGB** before photometric loss & `PSNR`/`SSIM`.
+  - **MikkTSpace OpenGL tangent-space normals (`+Y` green-up)**: Convert `Marigold-Normals` OpenGL camera normals (`+Y up, +Z toward viewer`) to OpenCV/COLMAP (`+Y down, +Z forward`) via `diag(1, -1, -1)`, rotate to world ENU via `n_enu = R_enu_from_cam @ n_cam_cv`, and project into each texel's MikkTSpace `(T, B, N)` tangent frame before `[0, 1]` PNG encoding.
+  - Set `sourceColorSpace = "raw"` (linear) on Normal, Roughness, and Metallic maps; `sourceColorSpace = "sRGB"` on Albedo; and mandate `UsdUVTexture` **`inputs:scale = (2, 2, 2, 1)`** + **`inputs:bias = (-1, -1, -1, 0)`** on all `UsdPreviewSurface` 8-bit normal maps!
+- **Two-Tier Export (`OpenUSD 4K` vs. `viser < 25 MB` Preview `.glb`)**:
+  - **Production OpenUSD**: External `./textures/*.png` at full **`4K`** (`2K` pedestals/plinth) with separate scalar Roughness & Metallic maps.
+  - **Interactive `viser` Preview (`straus_memorial_pbr_viser_preview.glb`)**: Apply **`Rx(-90°)`** (ENU Z-up → glTF 2.0 Y-up on disk), decimate to **`<= 150k` tris**, pack glTF 2.0 `metallicRoughnessTexture` (**`G = Roughness`, `B = Metallic`**) + `KHR_materials_clearcoat` for `GTC26`, downscale to **`1K–2K` WebP/JPEG** strictly **`< 25 MB`** (safe under `viser==1.1.1`'s `50 MB` WebSocket cap and WebGL2 VRAM limits!), and load in `examples/simready_viewer.py` with **`wxyz=(0.70710678, 0.70710678, 0.0, 0.0)`** (`Rx(+90°)`) so it stands upright and co-registers 1:1 with ENU `+Z`-up 3DGS, LiDAR, and ESDF!
 
-### 4.2 `NVIDIA nvblox` — Robotics TSDF + ESDF Collision & Navigation Fields
-- **Author Host-Executed Sibling Pack**: `gsplat_3dgs/tools/nvblox/Dockerfile.blackwell_cu128` + `host_run_nvblox.sh` (Ubuntu 22.04 + CUDA 12.8.1 + `nvidia-isaac/nvblox` compiled for `sm_120`).
-- **Inputs**: Our calibrated Metric ENU depth views (`alpha >= 0.85`, pedestrians/vehicles masked out) + Stage 1 10-year static LiDAR ground/curb truth + `GTC26` protected volume.
-- **Outputs (Written to `results/dji_0492_phase_e_simready/nvblox/`)**:
-  - `straus_nvblox_esdf_5cm.npz` — 3D Euclidean Signed Distance Field (exact metric distance to nearest obstacle at every `(X, Y, Z)` meter — directly consumable by ROS 2 Nav2 / cuMotion / Isaac Lab!).
-  - `straus_nvblox_collision_mesh.ply` — Watertight, simplified PhysX collision mesh (`~50k` tris, exact `15 cm` curb height along 14th St NW & crisp fountain rim step).
+### 5.2 Per-Material Quadric Decimation Gate & 6 Semantic Materials (Zero `xatlas` Hangs!)
 
-### 4.3 Phase E.1B: Multi-View 3D Foundation Model Reconstruction (`VGGT`/`MASt3R` + `Hunyuan3D-2mv`/`TRELLIS` on `GPU0` 96 GB)
+Because a `1.5 cm` voxel mesh yields `~4–6M` triangles (which freezes `xatlas-python`), run **per-material quadric decimation** BEFORE **6 independent `xatlas.Atlas()` calls** (`pack_options.padding = 16`, `pack_options.bruteForce = False`, morphological UV gutter dilation):
 
-To reconstruct **watertight, museum-grade bronze statues (*Liberty of Worship / Justice* & *The Voice of Reason*)**, the **crowd-free fountain interior**, and the **upper Ronald Reagan Building facade** from our sparse cross-epoch OSINT views (`6` *Reason* + `12` *Justice* + `3` empty fountain + `5` wide facade views), Phase E integrates a **two-track 3D foundation model pipeline** in an isolated venv (`gsplat_3dgs/tools/mv3d/.venv`, `torch==2.9.1+cu128`, `GPU0` RTX PRO 6000 96 GB):
+| Material ID | Decimation Cap | UV Res | Physical Material Bounds & Special Handling |
+| :--- | :---: | :---: | :--- |
+| **`mat_gtc26_acrylic`** | `<= 25k` tris | `4K` | Glossy green acrylic letters only: `metallic ∈ [0.0, 0.05]`, `roughness ∈ [0.12, 0.35]`, **MaterialX `OpenPBR` `coat_weight = 0.85, coat_ior = 1.49`** (`UsdPreviewSurface` single global `ior = 1.49` + `clearcoat = 0.85`). |
+| **`mat_gtc26_plinth_steel`** *(Separated from Acrylic!)* | `<= 15k` tris | `2K` | Matte black painted steel plinth only: `metallic ∈ [0.20, 0.60]`, `roughness ∈ [0.45, 0.75]`, `clearcoat = 0.0`. |
+| **`mat_granite_fountain_plaza`** | `<= 150k` tris | `4K` | Carved granite rim, 3-tier marble fountain, plaza pavers: `metallic ∈ [0.0, 0.03]`, `roughness ∈ [0.40, 0.85]` (wet basin `0.15–0.35`). **3× carved-text texel boost** implemented explicitly by scaling carved-rim sub-mesh `verts * 3.0` inside `atlas.add_mesh()` (restoring original ENU coords after unwrap!). |
+| **`mat_granite_pedestals`** *(Separated from Bronze!)* | `<= 30k` tris | `2K` | North & South inscribed granite pedestals only: `metallic ∈ [0.0, 0.03]`, `roughness ∈ [0.55, 0.88]`. |
+| **`mat_bronze_statues`** | `<= 80k`/statue (`160k` total) | `4K` | *Justice* & *Reason* bronze figures only — weathered patina: **`metallic ∈ [0.15, 0.85]`**, **`roughness ∈ [0.25, 0.70]`**. |
+| **`mat_road_curb_facade`** | `<= 80k` tris | `4K` | 14th St NW asphalt + lane markings, concrete curbs, lower + upper Reagan Building shell (`Z = 0–42.7 m`): `metallic ∈ [0.0, 0.05]`, `roughness ∈ [0.55, 0.95]`. |
 
-1. **Track 1 — Cross-Epoch Pose & Metric Dense Geometry (`VGGT` / `MASt3R`)**:
-   - Classic SIFT/COLMAP fails across black-and-white HABS `DC-860` scans (`E11–E16`, `#17`), multi-decade seasonal lighting changes, and our December 2026 DJI frames.
-   - **`VGGT` (Visual Geometry Grounded Transformer)** / **`MASt3R`** jointly recovers camera poses and dense metric point maps across **all 26 curated OSINT views (both RGB and B&W HABS!) + key DJI anchor frames**, anchored directly into our exact Metric ENU coordinate frame (`geoint_transform.json`) via `Sim(3)` alignment to Stage 1's 10-year static LiDAR & pedestals.
-   - Feeds clean, cross-epoch calibrated depth maps of the **empty fountain (`E11`, `E17`)** and **upper Reagan Building masonry (`E18`, `E19`)** directly into the Phase E.1 GPU sparse voxel volume!
+### 5.3 Stage E.2B — Seam-Free Intrinsic PBR Prior (`Marigold-IID` + `Marigold-Normals` on `GPU0`)
+- Runs inside `gsplat_3dgs/tools/simready/.venv` using ungated `prs-eth/marigold-iid-appearance-v1-1`, `marigold-iid-lighting-v1-1`, and `marigold-normals-v1-1`.
+- **Zero-Seam 4K Statue Delighting** (no independent tile jumps!): Run **one full-statue-crop inference** (`processing_resolution = 768–1024`) to obtain globally consistent low-frequency shading, roughness, and metallicity, then recover full-4K seam-free high-frequency albedo via `albedo_4k = linear_rgb_4k / (upsampled_shading + eps)`.
 
-2. **Track 2 — Multi-View Conditioned Watertight Sculpture Synthesis (`Hunyuan3D-2mv` / `TRELLIS` Multi-View)**:
-   - For each bronze statue (*Justice* and *Reason*), feed **SAM 2.1 foreground-segmented real views covering Front (West), Back (East), and 3/4 Oblique angles** (e.g., `#12`, `#13`, `#05`, `E16` for *Justice*; `#15`, `#16`, `#09`, `E14` for *Reason*) into a multi-view conditioned 3D mesh generator (`Hunyuan3D-2mv` or `TRELLIS` multi-view) on `GPU0` (96 GB VRAM).
-   - Generates a **watertight, manifold bronze sculptural mesh** with clean drapery, faces, tablets, and limbs — filling narrow unobserved North/South end-on crevices cleanly where classic MVS fails.
+### 5.4 Stage E.2C — Pure-CUDA `nvdiffrast` Differentiable GGX/IBL Optimization (Strict 3-Cohort Separation + Hemisphere AO)
+Built directly on `nvdiffrast.torch.RasterizeCudaContext()` (zero EGL/OptiX/OpenEXR headers; pad `(1065, 1893)` → `(1072, 1904)` div-by-8 with preserved `K` & crop back if required; cap single-pass at `<= 2048`):
+- **Precomputed Static-Mesh Hemisphere Ambient Occlusion (AO)**: Bake per-texel AO on the static mesh (ray-cast via Open3D CPU `RaycastingScene`) and modulate Cohort 1 diffuse IBL by `AO` during optimization so geometric crevices do not bake dark shadows into diffuse albedo!
+- **Strict 3-Cohort Radiometric Isolation**:
+  1. **Cohort 1 — Masked Dec 2026 DJI Frames (`1893×1065`, `masks/` weighted)**: **ONLY** Cohort 1 jointly optimizes the **December 2026 DC Overcast HDR Environment Map** (`solved_dc_dec2026.exr` via `OpenEXR>=3.3`) + `mat_gtc26_acrylic`, `mat_gtc26_plinth_steel`, `mat_granite_fountain_plaza`, `mat_granite_pedestals`, and lower `mat_road_curb_facade`.
+  2. **Cohort 2 — Multi-Epoch OSINT Stills (`19 [OK-RGB]` views)**: Delighted independently via `Marigold-IID` global shading + per-photo exposure/SH parameters before UV baking strictly into `mat_bronze_statues` and upper `mat_road_curb_facade` (`E18`/`E19`) — **never coupled into the Dec 2026 HDR dome**!
+  3. **Cohort 3 — Clean 5-Epoch Car-Free `8 cm` DC Orthophoto**: Projected strictly as a flat diffuse albedo prior onto horizontal `Planimetrics_2023` road/sidewalk UVs (`mat_road_curb_facade`).
 
-3. **Mandatory Anti-Hallucination Lock & Real-Photo Texture Replacement Gate**:
-   - **Pedestal Metric Lock**: Rigidly align (`Sim(3)` + ICP) each statue mesh onto its exact Metric ENU granite pedestal (`(-0.62, +14.82)` for *Justice*, `(-0.20, -16.33)` for *Reason*) anchored to Stage 1 10-year static LiDAR + `E12`/`E13` HABS pedestal proportions.
-   - **Multi-View Silhouette IoU Gate (`>= 0.85`)**: Project each reconstructed bronze statue mesh back into ALL real calibrated views (`12` *Justice* / `6` *Reason* OSINT views + `~70` DJI frames) and require **median 2D silhouette IoU `>= 0.85`** (archived in `media/phase_e1b_statues_3d_foundation_audit.jpg`) so the foundation model cannot hallucinate wrong poses or proportions.
-   - **Zero Synthetic Textures Shipped**: Discard any synthetic RGB textures emitted by `Hunyuan3D-2mv`/`TRELLIS` — pass **only the verified watertight geometry** into **Phase E.2 (`DiffusionRenderer` + `nvdiffrecmc`)** so the final `4K` bronze Albedo, Metallic, Roughness, and Normal maps are baked strictly from our real 4K–6K Highsmith/Wikimedia color photographs!
-
-### 4.4 Mandatory Phase E.1 Validation Gate
-- Benchmark multi-scale GPU voxel mesh against Stage 1 10-year permanent static truth (`straus_permanent_static_10yr_enu.npz`):
-  - **Target**: Hero 14 m plaza median error **`<= 10.0 cm`** (improving on Phase D.1's `18.15 cm`), zero pedestrian/car bumps on 14th St NW, crisp continuous curb step, and bronze statue silhouette IoU **`>= 0.85`** archived in `media/phase_e1_gpu_voxel_audit.jpg` & `media/phase_e1b_statues_3d_foundation_audit.jpg`.
-
----
-
-## 5. Phase E.2: Solving Blurry Vertex Colors & Baked Lighting (`NVIDIA DiffusionRenderer` & `nvdiffrecmc`)
-
-This is the core stage that transforms raw voxel geometry into a **photorealistic, HDR-relightable PBR asset** that outperforms 3DGS under dynamic robotics lighting.
-
-### 5.1 Stage E.2A — Clean Topology, Semantic Material Partitioning & `xatlas` UV Unwrapping
-- Decimate & manifold-clean each zone mesh (`Zone A` statues + `GTC26`, `Zone B` fountain + plaza + curbs, `Zone C` roadway + lower facade) into a clean `~350k–600k` triangle hero mesh preserving sharp architectural edges (`quadric decimation` + `Taubin` smoothing only on noisy planar pavers).
-- Assign **4 semantic material IDs** (driven directly by our ENU bounding boxes + `Planimetrics_2023` polygons!) and unwrap separate **`4K` (`4096×4096`) UV atlases** via `xatlas==0.0.11`:
-  1. `mat_gtc26_acrylic` — Glossy green acrylic letters + matte black steel plinth
-  2. `mat_granite_fountain_plaza` — Carved granite rim (`MEMORY OF OSCAR S. STRAUS`), marble fountain tiers, granite pavers
-  3. `mat_bronze_statues` — Oxidized dark bronze (*Justice* & *Reason*) + granite pedestals
-  4. `mat_road_curb_facade` — 14th St NW asphalt + painted lane markings (from car-free 6-epoch DC ortho) + concrete curbs + Reagan Building limestone
-
-### 5.2 Stage E.2B — Intrinsic PBR G-Buffer Extraction (`NVIDIA DiffusionRenderer` on `GPU0` 96 GB)
-- Build isolated venv `gsplat_3dgs/tools/diffusion_renderer/.venv` targeting `GPU0` (RTX PRO 6000 96 GB — safely above `DiffusionRenderer`'s `>= 48 GB` recommendation!).
-- Run `DiffusionRenderer` **inverse rendering** on:
-  - A dense stride of our `374` masked `1920×1080` DJI frames (e.g., 90–120 keyframes covering 360°),
-  - Verified OSINT high-res statue & fountain photos (from E.0),
-  - The clean 6-epoch car-free 8 cm DC orthophoto (for road/curb diffuse albedo).
-- Outputs per-frame lighting-free **`Albedo`**, **`Roughness`**, **`Metallic`**, and **`World Normal`** buffers (masked cleanly by `masks/` so pedestrians/cars never contaminate texture projections!).
-
-### 5.3 Stage E.2C — Differentiable Monte Carlo Inverse Rendering (`NVIDIA nvdiffrecmc` + `nvdiffrast`)
-- Build isolated venv `gsplat_3dgs/tools/simready/.venv` (`torch==2.9.1+cu128`, `usd-core==26.11`, `xatlas==0.0.11`, `nvdiffrast` compiled for `sm_120`, `trimesh`, `pygltflib`).
-- Starting from our cleaned UV-unwrapped mesh (E.2A) and `DiffusionRenderer` PBR priors (E.2B), run **`nvdiffrecmc`** (Monte Carlo path tracing + multiple importance sampling + denoiser, with `masks/` weighting every pixel):
-  - **Optimizes**: `4K` **Albedo**, **Roughness**, **Metallic**, and **Tangent-Space Normal** maps + the **December 2026 DC Overcast HDR Environment Map** (explicitly factoring out baked sky lighting and soft shadows from the textures!).
-  - **Prevents Albedo-Lighting Ambiguity**: Regularizes diffuse albedo & roughness/metallic against `DiffusionRenderer` G-buffers and enforces material-class bounds (e.g., bronze metallic `> 0.6`, granite metallic `~ 0.0`, glossy green acrylic roughness `0.15–0.35`).
-- Exports BOTH:
-  - **`OpenPBR / MaterialX` textures + `.usdc`** for Omniverse RTX / Isaac Sim, AND
-  - **`glTF 2.0` PBR (`.glb`)** for immediate interactive inspection in **`viser`** on `:8080`!
-
-### 5.4 Mandatory Phase E.2 Validation Gate (Multi-HDR Relighting Audit)
-- Render and visually inspect `media/phase_e2_hdr_relighting_audit.jpg`:
-  1. **Original Lighting Reconstruction**: Compare PBR mesh re-rendered under the solved Dec 2026 HDR map against held-out real DJI frames (verify crisp carved granite typography, legible `GTC26`, crisp bronze statues, and zero blurry vertex color!).
-  2. **4-Dome HDR Relighting Stress Test**: Render identical camera viewpoints under **(a) Solved Overcast DC**, **(b) Harsh Midday Sun (sharp cast shadows)**, **(c) Warm Golden Hour**, and **(d) Night + Synthetic Robot Headlight** — confirming physically plausible specular highlights on `GTC26` acrylic & bronze statues, dynamic shadows across the fountain steps, and zero baked-in daytime shadows at night!
+### 5.5 Mandatory Phase E.2 Validation Gate
+1. **Quantitative Held-Out Photometric Gate**: Re-render the PBR mesh under `solved_dc_dec2026.exr` across held-out `test_every=8` masked DJI views (`1893×1065`) → require **`Masked_PSNR >= 22.0 dB`** and **`Masked_SSIM >= 0.78`**.
+2. **4-Dome HDR Relighting Proof Sheet (`media/phase_e2_hdr_relighting_audit.jpg`)**: Render identical hero views under **(a) Solved Overcast DC**, **(b) Harsh Midday Sun**, **(c) Warm Golden Hour**, and **(d) Night + Synthetic Robot Headlight** — verifying crisp carved text, `GTC26` clearcoat highlights, bronze patina sheen, and **zero baked daytime shadows at night**.
 
 ---
 
-## 6. Phase E.3: Hybrid RTX Ray Tracing & SimReady OpenUSD Assembly (`NVIDIA NuRec` + `3DGRT` / `3DGUT` → Isaac Sim)
+## 6. Phase E.3: Hybrid OpenUSD SimReady Assembly (`usd-core==26.11`), PhysX 5 Colliders & Isaac Sim Compatibility
 
-### 6.1 Why Hybrid Near-Field PBR Mesh + Far-Field `NuRec / 3DGRT` Is Optimal for Robots
-A robot navigating the Oscar Straus Memorial plaza and 14th St NW needs:
-- **Exact contact physics, sharp curb steps, and true HDR/headlight relighting** everywhere within `r <= 25 m` (fountain, `GTC26`, bronze statues, plaza pavers, crosswalk, street poles) → served by our **Phase E.1/E.2 PBR OpenUSD Mesh + `nvblox` PhysX Colliders**.
-- **Photorealistic surrounding city context** (`25 m < r <= 120 m`: upper Ronald Reagan Building floors, bare winter trees, Federal Triangle skyline) without spending 50M triangles on tree twigs → served by **`NVIDIA NuRec` / `3DGRT` (`nv-tlabs/3dgrut`) + `gsplat` `3DGUT`** ray-traced Gaussians (with `Class C` near-field clutter removed so near and far layers meet seamlessly!).
+### 6.1 ESDF-Aware Near/Far Partitioning & Exact Night-Mode SH Dimming
+- **ESDF-Aware Splat Culling (Zero Interior Bleed, Zero Facade Deletion, Zero `GTC26` Leakage)**: Inside the `5 cm` ESDF box (`Z ∈ [-1, +8] m`), cull far-field Phase C Metric ENU splats wherever **`ESDF(center) < max(0.35 m, 2.0 * max_scale)`**; for splats outside the ESDF box (e.g., `Z > 8.0 m` along the `Z = 10–42.7 m` upper Reagan shell), fall back to Open3D CPU `RaycastingScene.compute_distance()` against the combined PBR mesh (`d < max(0.35 m, 2.0 * max_scale)`); also cull inside `hero_sign_bbox_enu_min..max` expanded by `0.35 m`, and strip `D1` sky cards & `D2` 14th St traffic streaks via Stage 1 10-year static truth.
+- **Direct `gsplat .ply` → OpenUSD `26.11` `UsdVol.ParticleField3DGaussianSplat` `.usdc` Exporter**: Authored in `gsplat_3dgs/tools/simready/.venv` using standard OpenUSD `26.11` schemas (`Isaac Sim 6.x` / OpenUSD `25.11+` target; legacy Isaac Sim 5.x NuRec `.usdz` packaging with `omni:nurec` / `py3dgsPlyToUsd.py` lives cleanly in host runbook / Phase E.4).
+- **Exact Renderer-Agnostic Night SH Dimming (NO Fake `radiance_gain` Attribute, NO 50% Grey Fog!)**:
+  - `ParticleField3DGaussianSplat` has no `radiance_gain` attribute, and naive `0.06 * sh_dc` produces `RGB ≈ 0.50` bright grey fog (`RGB = 0.5 + C0 * sh_dc`)!
+  - Instead, drive a matching **`LightingPreset` VariantSet** on `/World/FarFieldSplats` switching between daytime SH and a compact DC-only `half3[]` `Night_Headlight` sublayer (`radiance:sphericalHarmonicsDegree = 0`, `~1.5–3 MB`, `nurec_farfield_splats_night.usdc`, or `visibility = "invisible"`), computing exact linear-RGB dimming `(g_r, g_g, g_b)` prior to OpenUSD `26.11` schema encoding (verifying whether `ParticleFieldSphericalHarmonicsAttributeAPI` expects raw 3DGS `f_dc` vs. baked `0.5` offset; for standard 3DGS `f_dc`: `sh_dc_new = (g * (0.5 + C0 * sh_dc) - 0.5) / C0`, `C0 = 0.28209479`, and if keeping AC terms: `sh_ac_new = g * sh_ac`).
+- **In-Container `gsplat` Robotics Sensor Check (`GPU1`)**: Validate the cleaned far-field splats via `gsplat`'s `3DGUT` (`with_ut=True, with_eval3d=True, rasterize_mode="classic"`) and spinning LiDAR (`global_z_order=False, render_mode="RGB-Ed", camera_model="lidar", lidar_coeffs=RowOffsetStructuredSpinningLidarModelParametersExt(...)`).
 
-### 6.2 `3DGRT` / `3DGUT` Context Preparation
-1. **In-Container (`gsplat` `3DGUT` — Available Today)**: Clean Phase C Metric ENU splats by cropping/feathering the near-field `r <= 22 m` interior (already represented by our crisp PBR mesh!) and stripping `D1` sky cards & `D2` 14th St traffic streaks using our Stage 1 10-year static truth mask. Validate via `gsplat`'s native `with_ut=True, with_eval3d=True` (fisheye, rolling shutter) and `gsplat/cuda/_lidar.py` (simulated spinning LiDAR beam returns).
-2. **Ray-Traced Upgrade (`nv-tlabs/3dgrut` — Blackwell `cu128` Ready)**: Package `3dgrut` in `gsplat_3dgs/tools/3dgrut/` (or host container if OptiX SDK headers are on host) to export a native **`NuRec` OpenUSD ParticleField (`nurec_farfield_3dgrt.usdc`)** supporting RTX secondary rays, reflections on wet granite/acrylic, and Isaac Sim RTX LiDAR.
+### 6.2 PhysX 5 Static Collider & Layered OpenUSD Stage Hierarchy (`straus_memorial_simready.usdc`)
 
-### 6.3 Layered SimReady OpenUSD Stage Hierarchy (`straus_memorial_simready.usdc`)
-
-Authored programmatically via `usd-core==26.11` (`pxr`) in `results/dji_0492_phase_e_simready/usd/`:
+Authored via `usd-core==26.11` (`pxr`) in `results/dji_0492_phase_e_simready/usd/` using **strictly relative USD asset paths (`./sublayers/...`, `./textures/...`)** and **raw `pxr.UsdShade.Shader` prims** for dual `outputs:surface` (`UsdPreviewSurface`) + `outputs:mtlx:surface` (`ND_open_pbr_surface_surfaceshader`, `ND_image_color3`, `ND_image_float`, `ND_normalmap` — **never** `import UsdMtlx`):
 
 ```text
-straus_memorial_simready.usdc           # Root SimReady Stage (MetersPerUnit=1.0, UpAxis=Z, EPSG:26985 + GEOID18 metadata)
+straus_memorial_simready.usdc               # Root Stage: MetersPerUnit=1.0, UpAxis="Z", EPSG:26985 + GEOID18 in customLayerData
+├── /World/PhysicsScene                     # UsdPhysics.Scene: gravityDirection=(0,0,-1), gravityMagnitude=9.81
 ├── sublayers/
-│   ├── geo_hero_plaza_pbr.usdc         # E.1/E.2 Fountain, granite rim, plaza, curbs (4K MaterialX / OpenPBR)
-│   ├── geo_gtc26_install_pbr.usdc      # Class B toggleable Dec 2026 GTC26 sculpture (disable for 2015-2024 historical mode!)
-│   ├── geo_statues_hr_pbr.usdc         # High-res OSINT-boosted Justice & Reason bronze statues (0.5 cm + 4K bronze PBR)
-│   ├── geo_road_streetscape_pbr.usdc   # Car-free 14th St NW roadway, curbs, grates, lamps & signals (DC Planimetrics_2023)
-│   ├── physics_nvblox_colliders.usdc   # Invisible UsdPhysics.CollisionAPI + RigidBodyAPI + nvblox ESDF metadata
-│   ├── nurec_farfield_3dgrt.usdc       # Far-field 25-120 m NuRec/3DGRT ray-traced Gaussian context
-│   └── lighting_hdr_rig.usdc           # UsdLux.DomeLight (swappable Overcast / Noon / Sunset / Night HDRIs) + camera rig
-└── textures/                           # 4K Albedo, Roughness, Metallic, Normal PNG/EXR + solved_dc_dec2026.exr HDRI
+│   ├── geo_hero_plaza_pbr.usdc             # Unified 1.5 cm fountain, plaza, curbs (Z<=10m) + 10 cm upper Reagan shell (Z=10-42.7m)
+│   ├── geo_gtc26_variant_pbr.usdc          # USD VariantSet ClassB_GTC26 = ["Present_Dec2026", "Historical_2015_2024"] (0.5 cm)
+│   ├── geo_statues_hr_pbr.usdc             # E.1B watertight Justice & Reason bronze statues + separated granite pedestals
+│   ├── geo_road_streetscape_pbr.usdc       # Car-free 14th St NW roadway, curbs, grates, 18 lamps, 3 poles, 2 signals, 10 UFA trees
+│   ├── physics_static_colliders.usdc       # STATIC ONLY: purpose="guide" (zero visual z-fighting!), UsdPhysics.CollisionAPI +
+│   │                                       #   MeshCollisionAPI(approximation="none"), **ZERO RigidBodyAPI** +
+│   │                                       #   UsdPhysics.MaterialAPI (staticFriction/dynamicFriction/restitution, materialPurpose="physics")
+│   ├── nurec_farfield_splats.usdc          # ESDF-culled far-field ParticleField3DGaussianSplat + LightingPreset night-SH VariantSet
+│   └── lighting_hdr_rig.usdc               # UsdLux.DomeLight_1 with CreatePoleAxisAttr().Set("Z") + rotateZ ENU yaw ONLY
+│                                           #   (NEVER call OrientToStageUpAxis()!)
+│                                           #   VariantSet LightingPreset = ["Overcast_DC", "Midday_Sun", "Golden_Hour", "Night_Headlight"]
+└── textures/                               # Relative ./textures/*.png (4K) & *.exr (raw linear normal/rough/metal + scale/bias)
 ```
 
-### 6.4 Mandatory Phase E.3 Validation Gate
-1. **USD Structural Integrity (`usdchecker` / `pxr` validator in `tools/simready/.venv`)**: Zero broken asset paths, valid `MetersPerUnit=1.0`, valid `UpAxis=Z`, verified `UsdPhysics` collision schemas, verified `MaterialX` / `UsdPreviewSurface` bindings.
-2. **Tier A (`viser` `:8080`) Live Walkthrough**: Verify `.glb` PBR hero + swappable HDR dome + movable robot-headlight spotlight + 3DGS far-field toggle + `nvblox` ESDF slice cleanly in browser.
-3. **Tier C (`ovrtx` / Isaac Sim Host Launch Script)**: Generate `gsplat_3dgs/tools/simready/host_launch_isaac_sim_audit.sh` to open `straus_memorial_simready.usdc` in host Omniverse RTX / Isaac Sim, run a synthetic robot drive across 14th St curb → fountain plaza under Day + Night HDR domes, and verify zero physics fall-through and physically accurate RTX shadows/LiDAR returns.
+### 6.3 Mandatory Phase E.3 Validation Gate
+1. **OpenUSD 26.11 Validation (`pxr.UsdValidation` + Companion Custom Assertions)**:
+   - Run `pxr.UsdValidation` (`ValidationRegistry` + `ValidationContext`) inside `gsplat_3dgs/tools/simready/.venv` for core USD/UsdPhysics/UsdShade/composition rules (deferring MaterialX shader-def validation to host Isaac Sim / `ovrtx`).
+   - Run companion Python assertions verifying all project-specific invariants: `MetersPerUnit == 1.0`, `UpAxis == "Z"`, strictly relative `./` asset paths, **zero `RigidBodyAPI`** & **`purpose == "guide"`** on static colliders, valid `/World/PhysicsScene`, **`UsdLux.DomeLight_1` with `poleAxis == "Z"`** (and zero `orientToStageUpAxis` xformOp), dual `outputs:surface` + `outputs:mtlx:surface`, `scale=(2,2,2,1)` / `bias=(-1,-1,-1,0)` on `UsdPreviewSurface` normal `UsdUVTexture`s, and clean toggling of both `ClassB_GTC26` & `LightingPreset` VariantSets.
+2. **Tier A Interactive `viser` Walkthrough (`:8080`)**: Verify `< 25 MB` `straus_memorial_pbr_viser_preview.glb` loaded with **`wxyz=(0.70710678, 0.70710678, 0.0, 0.0)`** in `examples/simready_viewer.py` (`viser 1.1.1`) across built-in `configure_environment_map()` presets (`city`, `dawn`, `night`, `sunset`) + movable robot-headlight spotlight + co-registered ENU `+Z`-up 3DGS & `straus_esdf_5cm.npz` slice overlays.
+3. **Tier C Host `ovrtx` / Isaac Sim Runbook**: Generate `gsplat_3dgs/tools/simready/host_launch_isaac_sim_audit.sh` to open `straus_memorial_simready.usdc` on the host workstation, confirm static terrain stability under PhysX gravity (`ΔZ == 0.000 m`), validate MaterialX `OpenPBR` clearcoat/bronze shaders, test robot traversal over the `~15 cm` 14th St curb onto the fountain plaza under Day & Night HDR domes, and verify RTX Path Traced shadows & LiDAR returns.
 
 ---
 
-## 7. Phased Execution Roadmap & Gate Summary
+## 7. Phase E.4: Optional Post-MVP NVIDIA Stack Upgrades *(Strictly After MVP Passes `viser` & Isaac Sim)*
 
-| Sub-Phase | Primary GPU / Runtime | Key Deliverable | Go / No-Go Gate |
+1. **`NVIDIA fVDB` GPU NanoVDB Upgrade**: Probe NVIDIA's CloudFront `cu128` wheel index (15-min cap) or build in a host `cu128` container with `libtbb-dev`/`libblosc-dev` for sub-centimeter GPU sparse voxel scaling beyond `25 m`.
+2. **`NVIDIA nvblox` Host Robotics Container**: Build on **Ubuntu 24.04 / Isaac ROS 4.x** (native Blackwell `sm_120` target) for live ROS 2 Nav2 / cuMotion ESDF streaming.
+3. **`NVIDIA DiffusionRenderer` Tier-2 PBR Upgrade**: Requires user-provided `HF_TOKEN` + 10-minute `sm_120` smoke cap (`apex`/`transformer-engine`) — benchmark directly against our `Marigold-IID` MVP textures on `media/phase_e2_hdr_relighting_audit.jpg`.
+4. **Isaac Sim 5.x Legacy NuRec `.usdz` & `nv-tlabs/3dgrut` (`3DGRT`) OptiX Upgrade**: Package legacy `omni:nurec` `.usdz` via NVIDIA's host `py3dgsPlyToUsd.py` / `3dgrut` `export_usdz`, or retrain far-field context with OptiX 8+ headers on host if true secondary-ray Gaussian reflections on wet granite/acrylic are needed beyond our direct `ParticleField` `.usdc`.
+
+---
+
+## 8. Phased Execution Roadmap & Gate Summary (3-Venv MVP + E.4)
+
+| Sub-Phase | Runtime Venv & GPU | Key Deliverable | Go / No-Go Gate |
 | :--- | :--- | :--- | :--- |
-| **E.0 — Chronological Cleanup & OSINT Acquisition** | Container (`tools/geoint/.venv`) | **DONE**: 26 curated OSINT views (19 RGB + 7 HABS B&W), 15 DC GIS layers (`UFA Street Trees`, 18 lamps, curbs), 5-epoch car-free 8 cm ortho, USGS NAIP | **PASS**: 4 audit sheets embedded in `media/phase_e0_*.jpg` (32 false positives & 2015 gridlock purged) |
-| **E.1A — GPU Sparse Voxels (`fVDB` & `nvblox`)** | `GPU0` 96 GB (`tools/fvdb/.venv` or host container) + host `nvblox` container | Multi-scale `0.5–1.5 cm` Metric ENU hero mesh + `5 cm` `nvblox` ESDF + PhysX collision mesh | Hero 14 m error `<= 10.0 cm` vs. 10-year LiDAR truth; `media/phase_e1_gpu_voxel_audit.jpg` |
-| **E.1B — Multi-View 3D Foundation Models (`VGGT`/`MASt3R` + `Hunyuan3D-2mv`/`TRELLIS`)** | `GPU0` 96 GB (`tools/mv3d/.venv`) | Cross-epoch pose/depth registration (RGB + B&W HABS) + watertight bronze statue meshes (*Justice* & *Reason*) locked to ENU pedestals | Statue silhouette IoU `>= 0.85` across real OSINT + DJI frames; `media/phase_e1b_statues_3d_foundation_audit.jpg` |
-| **E.2 — Inverse PBR & HDR Relighting (`DiffusionRenderer` + `nvdiffrecmc`)** | `GPU0` 96 GB (`diffusion_renderer`) + `GPU0/1` (`simready` `nvdiffrast`) | `4K` Albedo/Roughness/Metallic/Normal UV maps + solved `.exr` HDRI + `.glb` preview | 4-HDR relighting proof sheet `media/phase_e2_hdr_relighting_audit.jpg` (zero baked shadows at night) |
-| **E.3 — Hybrid OpenUSD (`NuRec` / `3DGRT`) & Visualization** | Container (`usd-core` + `viser`) + Host (`ovrtx` / Isaac Sim) | Layered `straus_memorial_simready.usdc`, `viser` PBR/HDR viewer, host Isaac Sim launch/audit script | `pxr` schema pass + live `viser` `:8080` walkthrough + host `ovrtx` RTX Path Tracing verification |
+| **E.0 — Chronological Cleanup & OSINT Acquisition** | `gsplat_3dgs/tools/geoint/.venv` | **DONE**: 26 curated OSINT views (`19` RGB + `7` HABS B&W), 15 DC GIS layers (`UFA Street Trees`, 18 lamps, curbs), 5-epoch car-free 8 cm ortho, USGS NAIP | **PASS**: 4 audited sheets in `media/phase_e0_*.jpg` (`32` false positives & `2015` gridlock purged) |
+| **E.1A — Full-Res Depth, Unified CPU Voxels & Signed ESDF** | `/opt/venv` (`GPU1`) + `gsplat_3dgs/tools/simready/.venv` (CPU) | Step `E.1A-0` `1893×1065` `float32` ENU depths + seam-free `1.5 cm` plaza (`Z<=10m`) + `10 cm` upper Reagan shell (`Z=10-42.7m`) + `0.5 cm` `GTC26` + true signed `5 cm` ESDF `.npz` | Hero 14 m error `<= 10.0 cm` vs. 10-year LiDAR; signed ESDF `< 0` inside solids; `media/phase_e1_gpu_voxel_audit.jpg` |
+| **E.1B — Multi-View 3D Foundation Statues** | `gsplat_3dgs/tools/mv3d/.venv` (`GPU0` 96 GB, `CUDA_VISIBLE_DEVICES=0`, 80% cap) | RGB/border-cropped OSINT + `VGGT-1B` (`<= 24`-view `mode="pad"`) + HABS-only free-`cy` BA (`< 2.0 px`) + co-equal Track 2A (`VGGT`+Poisson+`nvdiffrast`) vs. Track 2B (cardinal shape-only `Hunyuan3D-2mv`) | Stratified IoU: OSINT `>= 0.88`, DJI `>= 0.80`, worst `>= 0.75`; `media/phase_e1b_statues_3d_foundation_audit.jpg` |
+| **E.2 — Decimation, `xatlas` UVs & Pure-CUDA Inverse PBR** | `gsplat_3dgs/tools/simready/.venv` (`GPU0`, `nvdiffrast` + `Marigold-IID`/`Normals` + `OpenEXR>=3.3`) | Per-material decimated 6-material `4K` UVs (`padding=16`, MikkTSpace `+Y`, AO-modulated GGX/IBL) + 3-cohort `solved_dc_dec2026.exr` + `< 25 MB` preview `.glb` | Held-out DJI re-render `PSNR >= 22.0 dB` / `SSIM >= 0.78`; 4-HDR proof `media/phase_e2_hdr_relighting_audit.jpg` |
+| **E.3 — Hybrid OpenUSD Assembly & Visualization** | `gsplat_3dgs/tools/simready/.venv` + `/opt/venv` (`viser`) + Host (`ovrtx`) | Layered `straus_memorial_simready.usdc` (`purpose="guide"` static colliders with **zero `RigidBodyAPI`**, `DomeLight_1` `poleAxis="Z"`, `ClassB_GTC26` & `LightingPreset` night-SH VariantSets, ESDF-culled splats) | `pxr.UsdValidation` + custom assertions PASS + `viser` `:8080` (`wxyz` upright) + host `ovrtx`/Isaac Sim runbook |
+| **E.4 — Optional Post-MVP Upgrades** | Host / Gated (`fVDB`, `nvblox` Ubuntu 24.04, `DiffusionRenderer`, 5.x NuRec / `3dgrut`) | Incremental A/B upgrades only after MVP is verified end-to-end | Must beat MVP metrics without regressing stability |
