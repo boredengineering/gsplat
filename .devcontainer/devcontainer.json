@@ -30,8 +30,14 @@
     "-v", "${localEnv:HOME}/.cache/torch_extensions/gsplat-cu128-pt291:/root/.cache/torch_extensions:rw",
     "-v", "${localEnv:HOME}/.cache/torch:/root/.cache/torch:rw",
     "-v", "${localEnv:HOME}/.cache/ccache:/root/.cache/ccache:rw",
-    "-v", "${localEnv:HOME}/.cache/uv:/root/.cache/uv:rw",
-    "-v", "${localEnv:HOME}/.config/antigravity:/root/.config/antigravity:rw"
+    "-v", "${localEnv:HOME}/.cache/uv:/root/.cache/uv:rw"
+  ],
+  "mounts": [
+    "source=gsplat-gemini,target=/root/.gemini,type=volume",
+    "source=gsplat-antigravity-config,target=/root/.config/antigravity,type=volume",
+    "source=gsplat-claude,target=/root/.claude,type=volume",
+    "source=gsplat-codex,target=/root/.codex,type=volume",
+    "source=gsplat-gh,target=/root/.config/gh,type=volume"
   ],
   "forwardPorts": [],
   "otherPortsAttributes": {
@@ -63,7 +69,8 @@
     "CCACHE_DIR": "/root/.cache/ccache",
     "CCACHE_MAXSIZE": "20G",
     "QT_QPA_PLATFORM": "offscreen",
-    "MPLCONFIGDIR": "/tmp/matplotlib"
+    "MPLCONFIGDIR": "/tmp/matplotlib",
+    "CLAUDE_CONFIG_DIR": "/root/.claude"
   },
   "features": {
     "ghcr.io/devcontainers/features/github-cli:1": {},
@@ -98,7 +105,7 @@
       }
     }
   },
-  "initializeCommand": "mkdir -p ${localEnv:HOME}/datasets/3dgs ${localEnv:HOME}/Documents/Tarfy/GTC-DC-2026/Media/3DGS ${localEnv:HOME}/models ${localEnv:HOME}/eval ${localEnv:HOME}/outputs/3dgs ${localEnv:HOME}/.cache/huggingface ${localEnv:HOME}/.cache/torch_extensions/gsplat-cu128-pt291 ${localEnv:HOME}/.cache/torch ${localEnv:HOME}/.cache/ccache ${localEnv:HOME}/.cache/uv ${localEnv:HOME}/.config/antigravity && if [ -d /mnt/models_fast ]; then mkdir -p /mnt/models_fast/gsplat/data /mnt/models_fast/gsplat/results /mnt/models_fast/gsplat/tmp /mnt/models_fast/gsplat/cache/hf /mnt/models_fast/gsplat/cache/torch /mnt/models_fast/gsplat/cache/uv /mnt/models_fast/gsplat/cache/pip /mnt/models_fast/gsplat/cache/xdg; fi",
-  "postCreateCommand": "mkdir -p /tmp/matplotlib && chmod -R 777 /tmp/matplotlib && ln -sfn /media/3dgs \"${containerWorkspaceFolder}/media_3dgs\" && ln -sfn /mnt/models_fast \"${containerWorkspaceFolder}/models_fast\" && ln -sfn /mnt/models_fast/gsplat \"${containerWorkspaceFolder}/gsplat_3dgs\" && ln -sfn /mnt/models_fast/gsplat/data \"${containerWorkspaceFolder}/data\" && ln -sfn /mnt/models_fast/gsplat/results \"${containerWorkspaceFolder}/results\" && (cd \"${containerWorkspaceFolder}\" && EXCLUDE_FILE=\"$(git -c safe.directory='*' rev-parse --git-path info/exclude 2>/dev/null || true)\" && if [ -n \"$EXCLUDE_FILE\" ]; then mkdir -p \"$(dirname \"$EXCLUDE_FILE\")\" && for entry in /media_3dgs /models_fast /gsplat_3dgs; do grep -qxF \"$entry\" \"$EXCLUDE_FILE\" 2>/dev/null || echo \"$entry\" >> \"$EXCLUDE_FILE\"; done; fi) && BUILD_NO_CUDA=1 uv pip install --python /opt/venv/bin/python --no-build-isolation --no-deps -e \"${containerWorkspaceFolder}\" && if [ -f \"${containerWorkspaceFolder}/.devcontainer/init_agent_workspace.sh\" ]; then bash \"${containerWorkspaceFolder}/.devcontainer/init_agent_workspace.sh\"; fi",
+  "initializeCommand": "mkdir -p ${localEnv:HOME}/datasets/3dgs ${localEnv:HOME}/Documents/Tarfy/GTC-DC-2026/Media/3DGS ${localEnv:HOME}/models ${localEnv:HOME}/eval ${localEnv:HOME}/outputs/3dgs ${localEnv:HOME}/.cache/huggingface ${localEnv:HOME}/.cache/torch_extensions/gsplat-cu128-pt291 ${localEnv:HOME}/.cache/torch ${localEnv:HOME}/.cache/ccache ${localEnv:HOME}/.cache/uv && if [ -d /mnt/models_fast ]; then mkdir -p /mnt/models_fast/gsplat/data /mnt/models_fast/gsplat/results /mnt/models_fast/gsplat/tmp /mnt/models_fast/gsplat/cache/hf /mnt/models_fast/gsplat/cache/torch /mnt/models_fast/gsplat/cache/uv /mnt/models_fast/gsplat/cache/pip /mnt/models_fast/gsplat/cache/xdg; fi",
+  "postCreateCommand": "mkdir -p /tmp/matplotlib && chmod -R 777 /tmp/matplotlib && ln -sfn /media/3dgs \"${containerWorkspaceFolder}/media_3dgs\" && ln -sfn /mnt/models_fast \"${containerWorkspaceFolder}/models_fast\" && ln -sfn /mnt/models_fast/gsplat \"${containerWorkspaceFolder}/gsplat_3dgs\" && ln -sfn /mnt/models_fast/gsplat/data \"${containerWorkspaceFolder}/data\" && ln -sfn /mnt/models_fast/gsplat/results \"${containerWorkspaceFolder}/results\" && (cd \"${containerWorkspaceFolder}\" && EXCLUDE_FILE=\"$(git -c safe.directory='*' rev-parse --git-path info/exclude 2>/dev/null || true)\" && if [ -n \"$EXCLUDE_FILE\" ]; then mkdir -p \"$(dirname \"$EXCLUDE_FILE\")\" && for entry in /media_3dgs /models_fast /gsplat_3dgs; do grep -qxF \"$entry\" \"$EXCLUDE_FILE\" 2>/dev/null || echo \"$entry\" >> \"$EXCLUDE_FILE\"; done; fi) && BUILD_NO_CUDA=1 uv pip install --python /opt/venv/bin/python --no-build-isolation --no-deps -e \"${containerWorkspaceFolder}\" && mkdir -p /root/.claude && ln -sfn /root/.claude/.claude.json /root/.claude.json && if [ -f \"${containerWorkspaceFolder}/.devcontainer/init_agent_workspace.sh\" ]; then bash \"${containerWorkspaceFolder}/.devcontainer/init_agent_workspace.sh\"; fi",
   "postStartCommand": "nvidia-smi --query-gpu=index,name,driver_version,memory.total --format=csv,noheader && nvcc --version | tail -n 1 && (cd / && CUDA_LAUNCH_BLOCKING=1 python -c \"import importlib.util, os, torch, fused_ssim, fused_bilagrid, ppisp, pycolmap, cv2, pytest, torchpq; from gsplat.losses import ssim_loss; repo = os.environ['GSPLAT_REPO']; spec = importlib.util.find_spec('gsplat'); assert spec and spec.origin and spec.origin.startswith(repo), spec; dev='cuda:0'; a=torch.rand(1,3,64,64,device=dev,requires_grad=True); b=torch.rand(1,3,64,64,device=dev); ssim_loss(a,b).backward(); bg=fused_bilagrid.BilateralGrid(1,16,16,8).to(dev); fused_bilagrid.slice(bg, torch.rand(1,32,32,2,device=dev), torch.rand(1,32,32,3,device=dev), torch.zeros(1,dtype=torch.long,device=dev))['rgb'].sum().backward(); torch.cuda.synchronize(); print('torch:', torch.__version__, 'cuda:', torch.cuda.is_available(), 'arch:', torch.cuda.get_arch_list()[-3:], 'gsplat_origin:', spec.origin, 'sm_120_smoke: OK')\") && command -v rg ccache colmap agy docker && (docker info --format 'docker_host_server={{.ServerVersion}}' 2>/dev/null || true)"
 }
