@@ -1,89 +1,185 @@
-# Phase F Plan: Visual Polish, Cinematic Flyby Video Pipeline & Isaac Lab-Arena Multi-Microduck Integration
+# Phase F Master Plan: Backup-Gated Cinematic Flyby, Visual Polish & Isaac Lab-Arena Multi-Microduck Integration
 
-- **Status**: **READY FOR EXECUTION** *(Builds directly on delivered Phase E.5 / Phase C+ `594.4 FPS` Hilbert-ordered 3DGS + `0`-error Hybrid OpenUSD `26.11` Stage)*
+- **Status**: **SCAFFOLDED & READY FOR EXECUTION (`F.0 → F.1 → F.2 → F.3 → F.4`)**
 - **Parent Plan**: [`Nvidia_GTC-DC-2026_plan.md`](Nvidia_GTC-DC-2026_plan.md)
 - **Phase E Plan**: [`Nvidia_GTC-DC-2026_phase_e_simready_openusd_plan.md`](Nvidia_GTC-DC-2026_phase_e_simready_openusd_plan.md)
 - **Forensic PBR Post-Mortem**: [`../notes/phase-e-mesh-pbr-visual-postmortem.md`](../notes/phase-e-mesh-pbr-visual-postmortem.md)
-- **Primary Visual & Physics Assets on Disk**:
-  - **Visual Champion (Metric ENU, `+Z` up)**: `results/dji_0492_phase_c_plus/straus_gtc26_phase_c_plus_metric_enu.ply` (`2,061,173` Hilbert-ordered GS, `594.4 FPS` `fVDB` / `515.8 FPS` `gsplat` @ `1893×1065`, `28.035 dB` pure-static PSNR / `0.8971` SSIM, `56.01 cm` held-out LiDAR MAE, `80.42 dB` SH-rotation identity)
-  - **Zero-Error Hybrid OpenUSD `26.11` Stage**: `results/dji_0492_phase_c_plus/usd/straus_memorial_hybrid_3dgs_physx.usdc` (`0` errors, `0` warnings, `0` notices across all 30 `pxr.UsdValidation` validators; pairs full Phase C+ 3DGS + `ClassB_GTC26` VariantSet with invisible `50k`-tri static PhysX collider `purpose="guide"`, zero `RigidBodyAPI`)
-  - **Robotics Navigation & Volumetric Truth**: `results/dji_0492_phase_e_simready/physics/straus_esdf_5cm.npz` (true signed `5 cm` 3D ESDF, `6.34 cm` median accuracy), `results/dji_0492_phase_c_plus/straus_gpu_nanovdb_tsdf_15mm.nvdb` (`1.5 cm` GPU NanoVDB TSDF), `data/geoint/chronological/straus_permanent_static_10yr_enu.npz` (`212,654` 10-year static points)
+- **Storage & Backup Root**: Fast NVMe (`gsplat_3dgs/backups/`, `results/`, `data/` — >2.3 TB free; never bloat `/`).
+- **Golden Safety Rule (Zero Regression Guarantee)**:
+  - We take **two immutable, SHA-256-verified backups** (`F.0` before touching anything, and `F.3` right after visual polish succeeds) so we can always run side-by-side A/B comparisons or roll back cleanly.
+  - **Stage F.4 (Microduck / Isaac Lab-Arena)** writes strictly into an isolated directory (`results/dji_0492_phase_f_arena/` and `gsplat_3dgs/tools/isaaclab_arena/`) and **never overwrites** the frozen visual `.ply` champion in `F.0`, `F.3`, or `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply`.
 
 ---
 
-## 1. Visual Review & Highest-ROI Scene Improvements (`Phase F.1`)
+## Execution Order Overview (`Flyby First → Visual Polish & A/B Compare → Backup #2 → Microduck Arena Last`)
 
-Our Phase E.5 (Phase C+) upgrade eliminated `D1` (bird's-eye white sky plume), `D2` (14th St NW parked black tour bus & moving traffic), `D3` (behind-fountain smear), and the stationary Frame 24 pedestrian while preserving `GTC26` and the curved Ronald Reagan Building at full sharpness. Before recording showcase flyby videos or spawning Microducks, four targeted improvements deliver the highest visual and physical payoff:
-
-| Priority | Improvement | Why It Matters | Exact Technical Fix |
-| :---: | :--- | :--- | :--- |
-| **P0** | **Viewer `far_plane` (`100 m → 500 m`) & Antialiased Default** | [`examples/gsplat_viewer.py`](../../../examples/gsplat_viewer.py) defaults `far_plane = 100.0` and `rasterize_mode = "classic"`. In Metric ENU, distant DC buildings sit at `140–175 m` and our smooth SW overcast sky shell sits at `360 m` — `far_plane = 100` clips distant buildings/sky during live viewing and flyby renders! | Initialize `render_tab_state.far_plane = 500.0` and `render_tab_state.rasterize_mode = "antialiased"` in [`examples/simready_viewer.py`](../../../examples/simready_viewer.py) (and CLI flyby renderer) so distant DC skyline & sky never clip. |
-| **P0** | **Microduck-Safe Planar Granite Apron PhysX Collider (`physics_microduck_colliders.usdc`)** | Microducks are `~25–35 cm` tall with small flat feet; `1–2 cm` Marching Cubes / quadric-decimation ripples in `straus_collision_mesh.ply` (`50k` tris) can catch a tiny foot during walking policies. | Replace the flat granite plaza walking apron triangles (`X ∈ [-11.5, +11.0], Y ∈ [-16.0, +16.0]`, outside fountain `r > 6.8 m`, outside `GTC26`, outside statue pedestals) with a **mathematically smooth planar/low-order quadric granite slab fitted to Stage 1 10-year static LiDAR** (`Z_enu ≈ -0.45 m`), while retaining exact 3D static triangle-mesh colliders for the `GTC26` plinth, 3-tier fountain, carved rim steps, statue pedestals, and `~15 cm` 14th St NW curb. |
-| **P1** | **14th St Curb-Edge & High-Altitude Flyby Perimeter Polish** | In Zone 6 (`14th St NW`), a few faint dark residual car-shadow smudges remain along the eastern curb edge, and high-altitude crane shots (`Z > 22 m`) can expose sparse `r > 32 m` perimeter floaters. | Add a surgical GPU NanoVDB curb-edge shadow cleanup (`X ∈ [-13.5, -10.5]`, `0.06 m < z_above_road < 0.8 m`, protecting curbs/lamps/trees) + clean radial opacity taper beyond `r > 65 m` so elevated flyby orbits look spotless from every angle. |
-| **P2 *(Optional)*** | **Close-Up Bronze Statue 3DGS Upgrade (*Justice* & *Reason*)** | If flyby trajectories include tight close-ups (`< 4 m`) on the North/South statues, handheld DJI frames only saw them at `~110 px`. | Sample dense bronze Gaussians directly from our Phase E.1B watertight `Hunyuan3D-2mv` meshes + `4K` delighted Highsmith textures (`W13 IoU = 0.854`, `W15 = 0.896`) onto both pedestals (`(-0.62, +14.82)` & `(-0.20, -16.33)`), keeping all other splats strictly frozen. |
-
----
-
-## 2. Cinematic Flyby Camera & Video Rendering Plan (`Phase F.2`)
-
-### 2.1 Live-Verified Built-In Viewer Capability (`nerfview.render_panel` in `examples/simready_viewer.py`)
-Inspecting `/opt/venv`'s installed `nerfview/render_panel.py` (`1,407` lines) confirms that **`GsplatViewer` (already wired into [`examples/simready_viewer.py`](../../../examples/simready_viewer.py) and [`examples/simple_viewer.py`](../../../examples/simple_viewer.py)) natively supports interactive flyby camera-path authoring and MP4 video rendering out of the box**:
-- **Interactive Spline Editor (`Render` tab on `:8080`)**: `Add Keyframe`, 3D draggable keyframe gizmos, `Tension` spline smoothness, `Loop`, `Transition Sec`, `FOV`, `Render Res`, `FPS`, `Preview Render`, `Play / Pause`.
-- **JSON Camera Path Persistence**: `Load Camera Path` / `Save Camera Path` reads and writes `{output_dir}/camera_paths/*.json` (where each keyframe stores a flattened `4×4` **OpenGL camera-to-world matrix**, `fov` in degrees, `aspect`, `default_transition_sec`, and interpolated `camera_path` frames).
-- **One-Click Browser MP4 Export**: Clicking `Render Video` renders every interpolated spline frame on `GPU1` and encodes `{output_dir}/videos/traj_<name>.mp4` via `imageio`.
-
-### 2.2 Dual-Workflow Flyby Pipeline (Pre-Authored Viewer Paths + Ultra-Fast Headless 1080p60 / 4K60 Renderer)
-To combine **interactive creative control** with **deterministic broadcast-quality output**:
-1. **Pre-Author 3 Metric ENU Camera Paths (`results/dji_0492_phase_c_plus/camera_paths/*.json`)** in exact `nerfview` OpenGL `4×4` schema — loadable immediately via `Load Camera Path` in `examples/simready_viewer.py` (`:8080`) so you can inspect, drag any waypoint in 3D, or hit `Render Video`:
-   - **`01_gtc26_hero_showcase.json`** (`24 s @ 60 fps = 1,440 frames`): Dramatic curb-level approach from 14th St NW (`[-16.5, -6.5, 2.2]`) → tight slow-pan across glossy green `GTC26` letters & carved `MEMORY OF OSCAR S. STRAUS` granite rim (`[-12.2, -2.5, 1.3] → [-11.5, +2.5, 1.4]`) → sweeping arc around the 3-tier fountain & Ronald Reagan Building entrance archway (`[-4.0, +8.0, 2.4] → [+7.0, +4.5, 2.6]`) → rising 35° crane pullback reveal (`[-24.0, -16.0, 14.0]`).
-   - **`02_straus_architectural_flyby.json`** (`30 s @ 60 fps = 1,800 frames`): Full site showcase spanning car-free 14th St NW, North Statue (*Justice*), behind-fountain granite corridor, South Statue (*Reason*), curved Reagan Building facade, and elevated 45° bird's-eye arc (`Z = 22 m`, showcasing zero `D1` sky plume and zero `D2` traffic!).
-   - **`03_microduck_ego_parade.json`** (`18 s @ 60 fps = 1,080 frames`): Eye-level **`Z = Z_gnd + 0.30 m`** (`Z_enu ≈ -0.15 m`) Microduck-height cruise around the granite walking apron & `GTC26` plinth, verifying exact robot ego-camera framing before Isaac Lab-Arena integration.
-2. **Author Headless High-Bitrate GPU Flyby Renderer (`examples/render_flyby_video.py`)**:
-   - Consumes **any** `nerfview` `camera_paths/*.json` (either our 3 pre-authored trajectories or any custom path you save from the `:8080` viewer!).
-   - Evaluates smooth Catmull-Rom / centripetal cubic spline + SLERP camera orientations (`far_plane = 500.0`, `rasterize_mode = "antialiased"`, `sh_degree = 3`), optionally supporting **motion-safe anti-jitter easing** and **split-screen RGB + Expected Depth (`ED`) / `5 cm` ESDF diagnostic reel**.
-   - Pipes raw RGB frames directly into `ffmpeg` (`libx264` CRF 16 `yuv420p` for universal playback, plus optional `4K 3840×2160 @ 60 fps`). On `GPU1` (RTX 5090 @ `515 FPS` 1080p), a full `24 s` `1080p60` (`1,440`-frame) cinematic flyby renders in **`~3–5 seconds`** (`~14 s` at `4K60`)!
-   - **Mandatory Visual Gate**: Extract an 8-frame storyboard contact sheet (`media/phase_f_flyby_storyboard_audit.jpg`) from every rendered MP4 and visually inspect for clipping, sky seams, or horizon floaters before final delivery.
+```mermaid
+flowchart LR
+  F0["Stage F.0: Immutable Backup #1 (Phase C+ Baseline + SHA256)"]
+  F1["Stage F.1: Flyby Camera Paths + Baseline 1080p60 Video Audit"]
+  F2["Stage F.2: Visual Polish (far_plane=500, Smooth SW Sky, Curb/Horizon) + A/B vs F.0"]
+  F3["Stage F.3: Immutable Backup #2 (Polished Visual Champion + SHA256)"]
+  F4["Stage F.4: Microduck Planar-Apron PhysX + Zero-PhysicsScene Arena USD + Flock/RL Pack"]
+  F0 --> F1 --> F2 --> F3 --> F4
+```
 
 ---
 
-## 3. Isaac Lab-Arena + Multi-Microduck Integration Plan (`Phase F.3` — Host Workstation)
+## Stage F.0: Immutable Baseline Backup #1 (`Before Any Phase F Edits`)
 
-### 3.1 Critical Stage Choice: Clean Hybrid Phase C+ 3DGS + Microduck-Safe PhysX (NOT the Parked MVP PBR Mesh!)
-- Do **not** load the parked Phase E.2 MVP PBR stage (`results/dji_0492_phase_e_simready/usd/straus_memorial_simready.usdc`) as the primary visual backdrop — our forensic audit ([`phase-e-mesh-pbr-visual-postmortem.md`](../notes/phase-e-mesh-pbr-visual-postmortem.md)) proved its `xatlas` confetti UVs degrade visual fidelity relative to 3DGS.
-- Instead, build the Isaac Lab-Arena scene directly on our **clean Phase E.5 Hybrid 3DGS + Invisible PhysX architecture** (`results/dji_0492_phase_c_plus/usd/`), upgraded with the **Microduck-Safe Planar Granite Apron Collider** and **zero duplicate `PhysicsScene` prim**!
+**Goal**: Freeze a byte-exact, SHA-256-verified snapshot of our currently approved **Phase E.5 / Phase C+** scene (`594.4 FPS` `fVDB` Hilbert-ordered, `28.035 dB` pure-static PSNR, `0.8971` SSIM, `56.01 cm` held-out LiDAR MAE, `0`-error Hybrid OpenUSD `26.11` stage) before making a single viewer, sky, or robotics edit.
 
-### 3.2 Solving All 4 Isaac Lab-Arena + Microduck Gotchas Cleanly
+### F.0 Concrete Actions
+1. Create `gsplat_3dgs/backups/f0_phase_c_plus_baseline/` containing exact copies of:
+   - `c3c_chronological_clean.ply` (normalized COLMAP champion, `464 MiB`),
+   - `straus_gtc26_phase_c_plus_metric_enu.ply` (Metric ENU `+Z`-up champion, `464 MiB`),
+   - `phase_c_plus_metrics.json` & `e5a_fvdb_benchmark.json`,
+   - `usd/straus_memorial_hybrid_3dgs_physx.usdc` + `usd/sublayers/*`,
+   - `straus_gpu_nanovdb_tsdf_15mm.nvdb` & `nanovdb_10yr_static_envelope.nvdb`,
+   - `examples/simready_viewer.py` (exact pre-F viewer script),
+   - `media/phase_c_plus_chronological_cleanup_audit.jpg`.
+2. Generate `SHA256SUMS.txt` (including `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply`) and `snapshot_manifest.json`, then lock the backup files read-only (`chmod -R a-w gsplat_3dgs/backups/f0_phase_c_plus_baseline/`) with UID/GID `1000:1000`.
 
-| # | Gotcha | Concrete Deliverable in This Repo (`results/dji_0492_phase_c_plus/` & `gsplat_3dgs/tools/isaaclab_arena/`) |
-| :---: | :--- | :--- |
-| **1** | **Duplicate `/World/PhysicsScene` Prim** | Author dedicated Arena root stage **`results/dji_0492_phase_c_plus/usd/straus_memorial_arena_scene.usdc`** sublayering `./sublayers/visual_phase_c_plus_3dgs.usdc` + `./sublayers/physics_microduck_colliders.usdc` with **NO `/World/PhysicsScene` prim** so Isaac Lab-Arena's PhysX / Newton `PhysicsScene` remains the sole authoritative solver. Validate with `pxr.UsdValidation` (`0` errors, `0` warnings). |
-| **2** | **Isaac Sim 5.x (NuRec `.usdz`) vs. Isaac Sim 6.x (Native `ParticleField3DGaussianSplat`)** | - **Isaac Sim 6.x / OpenUSD `25.11+`**: Loads `straus_memorial_arena_scene.usdc` directly (native `UsdVol.ParticleField3DGaussianSplat`, full `2.06M` `sh_degree=3` Hilbert-ordered splats + `ClassB_GTC26` VariantSet).<br>- **Isaac Sim 5.x**: Include host conversion script `gsplat_3dgs/tools/isaaclab_arena/convert_phase_c_plus_to_nurec_usdz.sh` converting `straus_gtc26_phase_c_plus_metric_enu.ply` → `straus_phase_c_plus_nurec.usdz` (and matching `straus_memorial_arena_scene_5x.usdc` referencing the `.usdz` alongside `physics_microduck_colliders.usdc`).<br>- **Headless RL Training (`num_envs = 1024+`)**: Provide physics-only stage **`straus_memorial_arena_physics_only.usdc`** (loads ONLY `physics_microduck_colliders.usdc`, zero splat VRAM overhead!). |
-| **3** | **Tiny Bipedal Microduck Foot Contact (`25–35 cm` tall) & ESDF Obstacle Rewards** | - Replace decimated `1–2 cm` paver ripples on the flat granite walking apron with an exact smooth planar slab fitted to 10-year static LiDAR (`Z_enu ≈ -0.45 m`) inside `physics_microduck_colliders.usdc`, keeping exact mesh colliders on `GTC26`, fountain steps, pedestals, and 14th St curb.<br>- Spawn Microducks at **`Z = Z_gnd(x, y) + 0.03 m`** on verified `+0.31 m to +0.40 m` ESDF-clear apron coordinates (Section 3.3 below).<br>- Provide GPU-vectorized **`esdf_reward.py`** loading `results/dji_0492_phase_e_simready/physics/straus_esdf_5cm.npz` onto CUDA for `O(1)` batched trilinear signed-distance obstacle/curb avoidance rewards across `1,024+` envs! |
-| **4** | **Multi-Duck Parade Flock vs. Large-Scale Parallel RL Cloning** | Author ready-to-drop Isaac Lab-Arena Python modules under `gsplat_3dgs/tools/isaaclab_arena/`:<br>- `straus_memorial_background.py`: Arena `Background` / `Scene` asset registration with toggleable `mode ∈ {"isaac6_3dgs", "isaac5_nurec", "physics_only_rl"}` and `ClassB_GTC26` VariantSet.<br>- `microduck_plaza_flock_env.py`: Single-plaza multi-Microduck showcase (`microduck_0 .. microduck_7` parading in front of `GTC26` and orbiting the Oscar Straus fountain with collision-free waypoints).<br>- `microduck_rl_training_cfg.py`: High-throughput `num_envs = 1024` shared-collider headless walking/navigation RL config + ESDF reward hook + camera-eval visual switch. |
+### F.0 Exit Gate
+- `sha256sum -c gsplat_3dgs/backups/f0_phase_c_plus_baseline/SHA256SUMS.txt` passes `100%` (`0` failures), confirming instant rollback and bit-exact A/B comparison baseline.
 
-### 3.3 Live-Verified Metric ENU Multi-Microduck Spawn Table (`10-Yr LiDAR Ground + 5 cm Signed ESDF`)
+---
 
-Every spawn pose below was probed live against `straus_permanent_static_10yr_enu.npz` (`cls == 2`) and `straus_esdf_5cm.npz` (at Microduck torso height `Z_gnd + 0.35 m`):
+## Stage F.1: Cinematic Flyby Camera & Baseline Video Pipeline (`Start Here!`)
+
+**Goal**: Leverage the scene we already have to build our **interactive + headless cinematic flyby video workflow FIRST**, and render baseline flyby reels directly on our frozen `F.0` scene so every visual polish item in Stage F.2 is guided by real motion frames (not single stills).
+
+### F.1.1 Verified Built-In Viewer Flyby Support (`nerfview.render_panel`)
+Live inspection of `/opt/venv`'s `nerfview/render_panel.py` (`1,407` lines) confirms that `GsplatViewer` — already embedded in [`examples/simready_viewer.py`](../../../examples/simready_viewer.py) and [`examples/simple_viewer.py`](../../../examples/simple_viewer.py) — natively supports:
+- Interactive spline keyframe authoring (`Add Keyframe`, draggable 3D camera frustums, `Tension`, `Loop`, `Transition Sec`, `FOV`, `Render Res`, `FPS`, `Play/Pause`, `Preview Render`).
+- Reading & writing `{output_dir}/camera_paths/*.json` (exact `nerfview` schema: flattened `4×4` **OpenGL camera-to-world matrix** with `+X right, +Y up, -Z forward`, `fov` in degrees, `aspect`, `default_transition_sec`, and interpolated `camera_path` frames).
+- One-click browser MP4 export (`Render Video` → `{output_dir}/videos/traj_<name>.mp4` via `imageio`).
+
+### F.1.2 Three Pre-Authored Metric ENU Cinematic Trajectories (`results/dji_0492_phase_c_plus/camera_paths/`)
+Authored in exact `nerfview` OpenGL `4×4` JSON format so they load seamlessly in **both** the `:8080` interactive browser viewer (`Load Camera Path`) **and** our headless GPU video renderer:
+
+1. **`01_gtc26_hero_showcase.json`** (`24 s @ 60 fps = 1,440 frames`, `FOV = 52°`):
+   - Smooth 14th St NW curb approach (`[-16.5, -6.5, 2.2]`) → tight slow-pan across glossy green `GTC26` acrylic letters & carved `MEMORY OF OSCAR S. STRAUS` granite rim (`[-12.2, -2.5, 1.3] → [-11.5, +2.5, 1.4]`) → sweeping arc around the 3-tier fountain & Ronald Reagan Building western entrance archway (`[-4.0, +8.0, 2.4] → [+7.0, +4.5, 2.6]`) → rising 35° crane pullback reveal (`[-24.0, -16.0, 14.0]`).
+2. **`02_straus_architectural_flyby.json`** (`30 s @ 60 fps = 1,800 frames`, `FOV = 55°`):
+   - Full memorial & avenue showcase: car-free 14th St NW sweep → North Statue (*Justice*) → behind-fountain granite corridor (`D3`) → South Statue (*Reason*) → curved Ronald Reagan Building facade → elevated 45° bird's-eye orbit (`Z = 22 m`, stress-testing `D1` sky & outer perimeter!).
+3. **`03_microduck_ego_parade.json`** (`18 s @ 60 fps = 1,080 frames`, `FOV = 65°`):
+   - Eye-level **`Z = Z_gnd + 0.30 m`** (`Z_enu ≈ -0.15 m`) Microduck-height cruise across the granite walking apron in front of `GTC26` and around the fountain — previewing exact robot ego-camera framing ahead of Stage F.4!
+
+### F.1.3 Headless GPU Flyby Renderer (`examples/render_flyby_video.py`) & Baseline Audit
+1. Author [`examples/render_flyby_video.py`](../../../examples/render_flyby_video.py) (`black`-formatted, `GPU1` RTX 5090):
+   - Loads any Metric ENU `.ply` + any `nerfview` `camera_paths/*.json` (so user-edited paths from `:8080` render identically!).
+   - Supports smooth centripetal Catmull-Rom position spline + SLERP orientation interpolation, configurable `--width/--height` (`1920×1080` default or `3840×2160` 4K), `--fps 60`, `--far_plane`, `--rasterize_mode` (`classic` / `antialiased`), and optional `--split_depth` (side-by-side RGB + Expected Depth `ED`).
+   - Streams raw uint8 frames directly into `ffmpeg` (`libx264 -crf 16 -pix_fmt yuv420p -movflags +faststart`). At `515 FPS` (`1080p`), a `24 s` `1080p60` (`1,440`-frame) flyby renders in **`~4 seconds`** (`~14 s` at `4K60`)!
+2. **Baseline Diagnostic Render (`F.1` on Frozen `F.0` Scene)**:
+   - Render all 3 trajectories on our frozen `F.0` scene into `results/dji_0492_phase_c_plus/videos/baseline_f0/` (`01_gtc26_hero_showcase_f0.mp4`, `02_straus_architectural_flyby_f0.mp4`, `03_microduck_ego_parade_f0.mp4`), PLUS a diagnostic `far_plane=100` vs `far_plane=500` clip test.
+   - Extract an 8-frame multi-trajectory diagnostic storyboard (`media/phase_f1_baseline_flyby_audit.jpg`) and visually inspect every frame to log exact timestamps of any clipping, SW sky seams, curb-edge smudges, or perimeter floaters to target in Stage F.2!
+
+### F.1 Exit Gate
+- All 3 `camera_paths/*.json` load cleanly in `examples/simready_viewer.py` (`Load Camera Path`), `examples/render_flyby_video.py` passes `lint/format-code.sh --check`, all 3 baseline `1080p60` MP4s play cleanly (`ffprobe` verified, zero NaN/dropped frames), and `media/phase_f1_baseline_flyby_audit.jpg` is visually audited.
+
+---
+
+## Stage F.2: Targeted Visual Polish (Clipping Fix, Smooth SW Sky Shell, Curb & Perimeter Cleanup) + Side-by-Side A/B vs. `F.0`
+
+**Goal**: Fix every concrete visual defect exposed by Stage F.1's baseline flyby audit while proving strictly **zero regression** against our immutable `F.0` backup on both metrics and side-by-side video frames!
+
+### F.2.1 Fix 1 — Viewer & Renderer Clipping + Antialiasing (`examples/simready_viewer.py`)
+- [`examples/gsplat_viewer.py`](../../../examples/gsplat_viewer.py) defaults `far_plane = 100.0` and `rasterize_mode = "classic"`. Because distant DC buildings extend to `140–175 m` and our smooth SW overcast sky shell sits at `360 m`, `far_plane = 100.0` clips the background skyline and sky during both live `:8080` viewing and browser `Render Video` exports!
+- Update [`examples/simready_viewer.py`](../../../examples/simready_viewer.py) so `GsplatViewer` initializes with **`far_plane = 500.0`** (slider max `1000.0`) and **`rasterize_mode = "antialiased"`**, matching our exact Stage 0 / Phase C+ render quality out of the box.
+
+### F.2.2 Fix 2 — Smooth SW Overcast Sky Shell Refinement
+- Address the faint residual sky-transition ripples seen in upward-looking South/SW frames (`Frames 84, 96, 108, 120` and elevated flyby turns):
+  - Sample an exact azimuth-and-elevation smooth overcast DC sky color ramp (cool pale horizon → slightly brighter overcast zenith, measured directly from unoccluded DJI sky pixels) onto the `r = 360 m` SW sky shell (`az ∈ [175°, 305°], el ∈ [8°, 88°]`).
+  - Smooth high-frequency `shN` and extreme color outliers on the `71,066` distant upper-sky healing splats (`Z > 14 m, Y < -20 m, ~prot_all`) with a gentle spatial smoothness regularizer + 400-step color-only heal (with ALL `1.88M` near-field architectural/plaza/`GTC26` splats **100% frozen**!).
+  - Target: Smooth, ripple-free sky across all `360°` flyby angles AND recovery of the remaining `-0.4 dB` gap on Frames `108/120` (pushing Pure-Static PSNR toward **`>= 28.25 dB`**, `SSIM >= 0.898`!).
+
+### F.2.3 Fix 3 — 14th St Curb-Edge Shadow Smudges & High-Altitude Flyby Perimeter Polish
+- **14th St Curb-Edge Cleanup**: Inside `X ∈ [-13.8, -10.4]`, `Y ∈ [-34, +34]`, `0.08 m < z_above_road < 0.90 m` (outside 10-year static LiDAR envelope, protecting curb step, `GTC26`, street lamps, poles, signals, and UFA trees), prune residual dark grazing car-shadow smears caught in `02_straus_architectural_flyby_f0.mp4`.
+- **High-Altitude Flyby Perimeter Cleanup**: Prune isolated mid-air outlier floaters (`r_xy > 30 m`, `Z > 6 m`, `opacity < 0.25` or `max_scale > 3.5 m`, strictly outside buildings and sky shell) exposed by the `Z = 22 m` bird's-eye arc.
+- **Optional P2 Bronze Statue Close-Up Enhancement**: Evaluated strictly after inspecting `02_straus_architectural_flyby_f0.mp4` — only applied if close-up statue passes benefit AND A/B metrics stay non-regressed.
+
+### F.2.4 Mandatory Side-by-Side A/B Comparison Gate (`F.2 Polished` vs. Immutable `F.0 Backup`)
+1. Re-apply NVIDIA `fVDB` GPU NanoVDB Hilbert spatial ordering (`~208 ms`) and re-export exact Wigner-D SH-rotated Metric ENU PLY (`> 75 dB` identity).
+2. Re-run exact Stage 0 evaluation comparing **`F.0` Backup** vs. **`F.2` Polished**:
+   - **Pass Gate**: Pure-Static Real-32 Masked PSNR **`>= 28.05 dB`** (target `>= 28.20 dB`), Pure-Static SSIM **`>= 0.8971`**, Held-Out 10% LiDAR MAE **`<= 56.01 cm`**, `fVDB` render speed **`>= 580 FPS` @ `1893×1065`**.
+3. Re-render all 3 flyby MP4s on `F.2` (`results/dji_0492_phase_c_plus/videos/polished_f2/`) AND render a **Side-by-Side `F.0` Baseline vs. `F.2` Polished Comparison Video (`ab_f0_vs_f2_flyby_compare.mp4`) + 8-Frame Storyboard (`media/phase_f2_before_vs_after_flyby_ab.jpg`)**.
+4. **Promote ONLY IF A/B PASSES**: Copy verified `F.2` champion to `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply` (`1000:1000`, verified SHA-256) and update `results/dji_0492_phase_c_plus/usd/sublayers/visual_phase_c_plus_3dgs.usdc` (`0` USD errors).
+
+---
+
+## Stage F.3: Immutable Polished Visual Champion Backup #2 (`Before Any Microduck / Arena Work!`)
+
+**Goal**: Freeze our visually-polished, A/B-verified `F.2` scene + final cinematic flyby videos into a second read-only, SHA-256-verified snapshot BEFORE touching physics colliders or Isaac Lab-Arena integration.
+
+### F.3 Concrete Actions
+1. Create `gsplat_3dgs/backups/f3_visual_polished/` containing exact copies of:
+   - Polished Hilbert-ordered normalized & Metric ENU `.ply` champions (`c3d_visual_polished.ply`, `straus_gtc26_phase_f2_metric_enu.ply`),
+   - Exact `phase_f2_metrics.json` & A/B comparison table (`F.0` vs `F.2`),
+   - All 3 `camera_paths/*.json` trajectories + polished `1080p60` (and optional `4K60`) flyby MP4s + `ab_f0_vs_f2_flyby_compare.mp4`,
+   - Updated `examples/simready_viewer.py` & `examples/render_flyby_video.py`,
+   - `usd/straus_memorial_hybrid_3dgs_physx.usdc` + `usd/sublayers/*`.
+2. Write `SHA256SUMS.txt` (including `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply`) and `snapshot_manifest.json`, lock read-only (`chmod -R a-w`), and normalize ownership `1000:1000`.
+
+### F.3 Exit Gate
+- `sha256sum -c gsplat_3dgs/backups/f3_visual_polished/SHA256SUMS.txt` passes `100%` — guaranteeing that Stage F.4 robotics work can NEVER compromise our polished visual deliverable.
+
+---
+
+## Stage F.4: Microduck-Safe Physics Colliders & Isaac Lab-Arena Multi-Microduck Integration (`LAST!`)
+
+**Goal**: Make the scene fully ready for **Pollen Robotics / Hugging Face Microduck** walking policies and multi-duck flocks inside **Isaac Lab-Arena** on the host workstation — solving all 4 integration gotchas cleanly in an isolated output tree (`results/dji_0492_phase_f_arena/` and `gsplat_3dgs/tools/isaaclab_arena/`).
+
+### F.4.1 Critical Stage Architecture Choice
+- Use our frozen **`F.3` Hybrid Photorealistic 3DGS + Invisible PhysX** visual layer (NOT the parked Phase E.2 MVP PBR mesh with `xatlas` UV confetti!).
+- All Arena outputs live strictly under `results/dji_0492_phase_f_arena/usd/` and `gsplat_3dgs/tools/isaaclab_arena/` so `F.0`, `F.3`, and `media_3dgs/` remain byte-untouched.
+
+### F.4.2 Stage F.4A — Microduck-Safe Planar Granite Apron PhysX Collider (`physics_microduck_colliders.usdc`)
+Microducks are `~25–35 cm` tall with tiny flat bipedal feet; `1–2 cm` Marching Cubes / quadric-decimation ripples on `straus_collision_mesh.ply` (`50k` tris) can trip walking controllers.
+- **Hybrid Static Collider Construction**:
+  1. Fit a mathematically smooth planar/bilinear granite walking surface `z_plaza(x, y)` directly to Stage 1 10-year static LiDAR ground points (`cls == 2`, `Z_enu ≈ -0.45 m`, residual MAE `<= 1.5 cm`) across the flat granite plaza walking apron (`X ∈ [-11.5, +11.0], Y ∈ [-16.0, +16.0]`, outside fountain basin `r > 6.8 m`, outside `GTC26` plinth, outside North/South statue pedestals).
+  2. Replace only the bumpy flat-apron triangles of `straus_collision_mesh.ply` with that razor-smooth planar walking mesh (zero tiny-foot ripple traps!), while **preserving exact 3D static triangle-mesh colliders** on the `GTC26` plinth, 3-tier fountain, carved granite rim steps, bronze statue pedestals, Ronald Reagan Building steps/facade, and the `~15 cm` 14th St NW curb.
+  3. Author `results/dji_0492_phase_f_arena/usd/sublayers/physics_microduck_colliders.usdc` with **`purpose = "guide"`**, **`UsdPhysics.CollisionAPI` + `UsdPhysics.MeshCollisionAPI("none")`**, **ZERO `RigidBodyAPI`**, and `UsdPhysics.MaterialAPI` (`staticFriction = 0.85`, `dynamicFriction = 0.75`, `restitution = 0.02` tuned for bipedal rubber/PLA Microduck feet!).
+  4. Verify apron smoothness (`max_local_ripple < 0.002 m`) and 10-year LiDAR elevation agreement (`median |ΔZ| <= 1.5 cm`).
+
+### F.4.3 Stage F.4B — Arena-Clean OpenUSD `26.11` Stages (Zero Duplicate `PhysicsScene` + Isaac Sim 5.x/6.x Dual Support)
+1. **`results/dji_0492_phase_f_arena/usd/straus_memorial_arena_scene.usdc`** *(Isaac Sim 6.x / OpenUSD `25.11+` Primary)*:
+   - Sublayers `./sublayers/visual_phase_f2_3dgs.usdc` (frozen `F.3` Hilbert-ordered `sh_degree=3` `ParticleField3DGaussianSplat` + `ClassB_GTC26` VariantSet) + `./sublayers/physics_microduck_colliders.usdc`.
+   - **NO `/World/PhysicsScene` prim** so Isaac Lab-Arena's PhysX / Newton `PhysicsScene` remains the sole authoritative solver!
+2. **`results/dji_0492_phase_f_arena/usd/straus_memorial_arena_physics_only.usdc`** *(Headless `num_envs = 1024+` Parallel RL)*:
+   - Sublayers ONLY `./sublayers/physics_microduck_colliders.usdc` (zero splat VRAM overhead during large-scale walking RL!).
+3. **Isaac Sim 5.x NuRec `.usdz` Compatibility**:
+   - Author `gsplat_3dgs/tools/isaaclab_arena/convert_to_nurec_usdz_5x.sh` (host script converting `straus_gtc26_phase_f2_metric_enu.ply` → `straus_phase_f2_nurec.usdz`) + matching `straus_memorial_arena_scene_5x.usdc` pairing `.usdz` + `physics_microduck_colliders.usdc` (zero `PhysicsScene`).
+4. **Validation Gate**: `pxr.UsdValidation` (`30` validators) → **`0` errors, `0` warnings**, plus explicit assertions verifying **zero `PhysicsScene` prims**, **zero `RigidBodyAPI`** on static colliders, **`purpose == "guide"`**, and relative `./` paths.
+
+### F.4.4 Stage F.4C — Ready-to-Drop Isaac Lab-Arena Multi-Microduck Pack (`gsplat_3dgs/tools/isaaclab_arena/`)
+1. **`straus_memorial_background.py`**: Clean Isaac Lab-Arena `Background` / `Scene` wrapper supporting `mode ∈ {"isaac6_3dgs", "isaac5_nurec", "physics_only_rl"}` and `class_b_variant ∈ {"Present_Dec2026", "Historical_2015_2024"}`.
+2. **`esdf_reward.py`**: GPU-vectorized PyTorch trilinear query wrapper loading `results/dji_0492_phase_e_simready/physics/straus_esdf_5cm.npz` onto CUDA (`O(1)` batched queries for `1,024+` envs) delivering smooth obstacle-clearance and curb-drop-off avoidance rewards, complete with a standalone unit test verifying all 8 spawn poses!
+3. **`microduck_plaza_flock_env.py`**: Single-plaza multi-Microduck showcase (`microduck_0 .. microduck_7`) using our **8 live-verified ESDF-clear Metric ENU spawn poses** (probed against 10-year static LiDAR & `straus_esdf_5cm.npz` at `Z_gnd + 0.35 m`; tight south bench spot `(-5.5, -9.5)` at `+0.050 m` excluded):
 
 | Robot ID | Plaza Location | Exact Metric ENU `(X, Y)` (m) | Ground `Z_gnd` (m) | Spawn `Z` (`+3 cm`) | `5 cm` ESDF Clearance | Initial Yaw (Facing) |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
-| **`microduck_0`** | Front-West Apron Center (Hero `GTC26`) | `(-10.20, -0.80)` | `-0.446` | `-0.416` | **`+0.354 m`** | `0°` (East, facing `GTC26`) |
-| **`microduck_1`** | Front-West Apron South | `(-10.20, -3.50)` | `-0.471` | `-0.441` | **`+0.354 m`** | `+20°` (ENE toward `GTC26`) |
-| **`microduck_2`** | Front-West Apron North | `(-10.20, +2.20)` | `-0.491` | `-0.461` | **`+0.308 m`** | `-20°` (ESE toward `GTC26`) |
-| **`microduck_3`** | North Plaza Walkway | `(-5.50, +9.50)` | `-0.461` | `-0.431` | **`+0.350 m`** | `-90°` (South toward fountain) |
-| **`microduck_4`** | Behind-Fountain Corridor (East-South) | `(+8.50, -2.50)` | `-0.416` | `-0.386` | **`+0.400 m`** | `180°` (West toward fountain) |
-| **`microduck_5`** | Behind-Fountain Corridor (East-North) | `(+8.50, +2.50)` | `-0.431` | `-0.401` | **`+0.350 m`** | `180°` (West toward fountain) |
-| **`microduck_6`** | Near North Statue (*Justice*) | `(-4.00, +13.50)` | `-0.461` | `-0.431` | **`+0.400 m`** | `-60°` (SE toward plaza) |
-| **`microduck_7`** | Near South Statue (*Reason*) | `(-4.00, -14.00)` | `-0.426` | `-0.396` | **`+0.357 m`** | `+60°` (NE toward plaza) |
+| **`microduck_0`** | Front-West Apron Center (Hero `GTC26`) | `(-10.20, -0.80)` | `-0.446` | `-0.416` | **`+0.354 m`** | `0°` (East → `GTC26`) |
+| **`microduck_1`** | Front-West Apron South | `(-10.20, -3.50)` | `-0.471` | `-0.441` | **`+0.354 m`** | `+20°` (ENE → `GTC26`) |
+| **`microduck_2`** | Front-West Apron North | `(-10.20, +2.20)` | `-0.491` | `-0.461` | **`+0.308 m`** | `-20°` (ESE → `GTC26`) |
+| **`microduck_3`** | North Plaza Walkway | `(-5.50, +9.50)` | `-0.461` | `-0.431` | **`+0.350 m`** | `-90°` (South → fountain) |
+| **`microduck_4`** | Behind-Fountain Corridor (East-South) | `(+8.50, -2.50)` | `-0.416` | `-0.386` | **`+0.400 m`** | `180°` (West → fountain) |
+| **`microduck_5`** | Behind-Fountain Corridor (East-North) | `(+8.50, +2.50)` | `-0.431` | `-0.401` | **`+0.350 m`** | `180°` (West → fountain) |
+| **`microduck_6`** | Near North Statue (*Justice*) | `(-4.00, +13.50)` | `-0.461` | `-0.431` | **`+0.400 m`** | `-60°` (SE → plaza) |
+| **`microduck_7`** | Near South Statue (*Reason*) | `(-4.00, -14.00)` | `-0.426` | `-0.396` | **`+0.357 m`** | `+60°` (NE → plaza) |
 
-*(Note: `(-5.50, -9.50)` probed at only `+0.050 m` clearance near the south granite bench/step and was intentionally excluded from default spawn points!)*
+4. **`microduck_rl_training_cfg.py`**: High-throughput `num_envs = 1024` shared-collider headless RL configuration (`straus_memorial_arena_physics_only.usdc` + `esdf_reward.py`), with a single `--eval_visual` flag switching back to `straus_memorial_arena_scene.usdc` for camera-based evaluation & demo recording.
+
+### F.4.5 Final Non-Regression Integrity Audit
+- Re-run `sha256sum -c gsplat_3dgs/backups/f0_phase_c_plus_baseline/SHA256SUMS.txt` (on archive files) and `sha256sum -c gsplat_3dgs/backups/f3_visual_polished/SHA256SUMS.txt` (including live `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply`) to prove Stage F.4 robotics packaging made **zero** unintended mutations to our polished visual scene!
 
 ---
 
-## 4. Phased Execution Roadmap & Verification Gates
+## Phased Execution & Gate Summary (`F.0 → F.4`)
 
-| Sub-Phase | Environment | Key Deliverables | Go / No-Go Gate |
+| Stage | Scope | Backup / Comparison Role | Go / No-Go Gate |
 | :--- | :--- | :--- | :--- |
-| **F.1 — Viewer Fix, Microduck Planar Collider & Optional Curb Polish** | `/opt/venv` + `simready/.venv` | Update [`examples/simready_viewer.py`](../../../examples/simready_viewer.py) (`far_plane=500`, `antialiased`); build `physics_microduck_colliders.usdc` (smooth planar granite apron + exact obstacle/curb colliders); optional curb-edge floater cleanup | `lint/format-code.sh --check` PASS; planar apron Z-deviation `<= 1.5 cm` vs. 10-yr LiDAR; `0` USD validation errors |
-| **F.2 — Cinematic Flyby Paths & Headless 1080p60 / 4K60 Video Renderer** | `/opt/venv` (`GPU1`) | Pre-author 3 `nerfview`-compatible `camera_paths/*.json` trajectories; author `examples/render_flyby_video.py`; render 1080p60 showcase MP4s (`results/dji_0492_phase_c_plus/videos/`) + storyboard audit | Loadable in `examples/simready_viewer.py` (`Load Camera Path`); `0` NaN/clipped frames; visual pass on `media/phase_f_flyby_storyboard_audit.jpg` |
-| **F.3 — Isaac Lab-Arena USD Root & Multi-Microduck Drop-In Pack** | `simready/.venv` + Host Isaac Lab-Arena | Export zero-`PhysicsScene` `straus_memorial_arena_scene.usdc` + `straus_memorial_arena_physics_only.usdc`; author `gsplat_3dgs/tools/isaaclab_arena/{straus_memorial_background.py,microduck_plaza_flock_env.py,microduck_rl_training_cfg.py,esdf_reward.py,convert_phase_c_plus_to_nurec_usdz.sh}` | `pxr.UsdValidation` `0` errors / `0` warnings; zero `PhysicsScene` & zero `RigidBodyAPI` assertions PASS; `esdf_reward.py` unit test PASS on all 8 spawn poses |
+| **F.0** | Immutable Backup #1 (`f0_phase_c_plus_baseline/`) | Frozen pre-Phase-F baseline (`SHA256SUMS.txt`, read-only) | `sha256sum -c` 100% PASS |
+| **F.1** | 3 `nerfview` Flyby Paths + `examples/render_flyby_video.py` + Baseline 1080p60 MP4s | Baseline flyby reference videos (`baseline_f0/*.mp4`) + diagnostic storyboard | Loads in `simready_viewer.py`, 3 MP4s valid, `media/phase_f1_baseline_flyby_audit.jpg` audited |
+| **F.2** | `far_plane=500` + `antialiased` viewer fix, Smooth SW Overcast Sky Shell, Curb/Perimeter Polish | Side-by-side **`F.0` vs. `F.2`** video (`ab_f0_vs_f2_flyby_compare.mp4`) & metric A/B | Pure-Static PSNR `>= 28.05 dB`, SSIM `>= 0.8971`, LiDAR MAE `<= 56.01 cm`, `>= 580 FPS` `fVDB`, visual A/B PASS |
+| **F.3** | Immutable Backup #2 (`f3_visual_polished/`) | Frozen post-polish visual champion + videos (`SHA256SUMS.txt`, read-only) | `sha256sum -c` 100% PASS before ANY robotics work |
+| **F.4** | Microduck Planar-Apron PhysX Collider + Zero-`PhysicsScene` Arena USDs + Multi-Microduck Pack | Isolated in `results/dji_0492_phase_f_arena/` & `tools/isaaclab_arena/` | `pxr.UsdValidation` `0` errors/`0` warnings, `esdf_reward.py` PASS, `F.3` SHA-256 unchanged |
