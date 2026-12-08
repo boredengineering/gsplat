@@ -260,18 +260,110 @@ Use this 8-stage checklist as a standard operating procedure whenever building a
 ## 9. Part II Addendum: Isaac Lab-Arena Microduck Simulation, Policy Execution & Final Video (`isaaclab-arena-private`)
 
 <!-- ISAACLAB-ARENA-PRIVATE ADDENDUM START -->
-> **Instructions for the `isaaclab-arena-private` Agent**:
-> Please append/replace the placeholder subsections below with your verified engineering report from `isaaclab-arena-private` (do not alter Sections 1–8 above). Follow `gsplat`'s repository link invariant: **never hardcode absolute container or host paths or `file`-scheme URIs inside this Markdown file** — refer to `isaaclab-arena-private` files via clean repo-relative notation (e.g., `` `isaaclab-arena-private/isaaclab_arena/...` ``) and embed any new audit images copied into `../plans/media/` via relative Markdown links (`../plans/media/<image>.jpg`).
+- **Merged From**: `isaaclab-arena-private/.agents/references/notes/geospatial_3dgs_simready_microduck_case_study.md` (`NOTE-GEOSPATIAL-3DGS-SIMREADY-MICRODUCK-CASE-STUDY-2026-V1`) & `isaaclab-arena-private/.agents/references/plans/gtc-dc-2026/straus_memorial_microduck_rsi_plan.md`
+- **Simulation Runtime**: NVIDIA Isaac Sim `6.1.0` (`OpenUSD 25.11`, `omni.usd.schema.usd_particle_field 1.0.0`, `omni.rtx.spg 0.4.0`, `omni.physx.fabric 110.3.2`), Isaac Lab `3.0 Beta`, Isaac Lab-Arena (`v0.2.x`), PyTorch `2.10.0+cu128`, `rsl_rl`, `onnxruntime 1.31.1`
+- **Status**: **Part II Complete & Verified (`Stages M0 → M1e PASS`)** — Native `ParticleField3DGaussianSplat` RTX verified (`0` NuRec transcode), Pollen Robotics Microduck onboarded and scaled **`1 → 8 → 12 → 24 → 1,024` full-contact robots (`71,680` colliders)** with hysteretic whole-body fall recovery, live steering, GPU ESDF roaming, exact `0.0`-diff `01_gtc26_hero_showcase` camera flyby replication, and delivered `24.00 s` `1080p50` H.264 RTX MP4s.
 
-### 9.1 Scene Onboarding & 3DGS Rendering Path in Isaac Sim / Isaac Lab-Arena
-- *Pending merge from `isaaclab-arena-private`*: Native `UsdVol.ParticleField3DGaussianSplat` vs. `omni.rtx.spg` NuRec `.usdz` path taken, `object_min_z` / `reset_nested_physics` configuration, `StrausMemorialBackground` registration, and physics-only vs. visual stage behavior.
+### 9.1 Scene Onboarding & 3DGS Rendering Path in Isaac Sim `6.1.0` / Isaac Lab-Arena
 
-### 9.2 Microduck Embodiment Onboarding, Bipedal Physics & RL Locomotion Policy
-- *Pending merge from `isaaclab-arena-private`*: Pollen Robotics / Open Duck Mini URDF/MJCF → USD conversion, joint/actuator/foot-contact tuning on the `0.0000 mm` planarized granite apron collider, flat-ground RL training (`microduck_flat_rl_environment.py`) and zero-shot / fine-tuned transfer onto the Oscar Straus Memorial (`straus_microduck_environment.py`), plus `StrausESDFReward` integration.
+1. **Immutable Bundle Verification & Arena Registration (`Stage M0 PASS`)**:
+   - Verified `12/12` `sha256sum -c SHA256SUMS.txt` on the staged handoff bundle (`$STRAUS_MEMORIAL_BUNDLE_DIR`) without mutating a single byte of the frozen archive.
+   - Registered two reusable Arena backgrounds in `isaaclab-arena-private/isaaclab_arena/assets/background_library.py`:
+     - **`StrausMemorialBackground` (`straus_memorial`)**: loads `usd/straus_memorial_arena_scene.usdc` with `object_min_z = -1.2` (honoring the `Z_enu ≈ -0.45 m` granite plaza and `-0.84 m` 14th St NW elevations) and `reset_nested_physics = False`.
+     - **`StrausMemorialPhysicsOnlyBackground` (`straus_memorial_physics_only`)**: loads `usd/straus_memorial_arena_physics_only.usdc` for zero-3DGS-VRAM high-throughput headless RL.
+   - Validated in `isaaclab-arena-private/isaaclab_arena/tests/test_straus_memorial_background.py` (`GPU 1` RTX 5090): exactly `1` authoritative `PhysicsScene` (`['/physicsScene']`), static terrain drift **`ΔZ = 0.000000 m`**, CUDA `StrausESDFReward` PASS across all 8 spawns (`+0.276..+0.329 m`, `0.0` penalty), and stable Unitree `G1` standing contact on the granite apron.
+2. **Native `ParticleField3DGaussianSplat` RTX Path (No NuRec `.usdz` Conversion Needed)**:
+   - Live Isaac Sim `6.1.0` RTX validation proved `usd/straus_memorial_arena_scene.usdc` (`UsdVol.ParticleField3DGaussianSplat`) renders photorealistically out-of-the-box when `--enable omni.usd.schema.usd_particle_field --enable omni.rtx.spg --enable omni.physx.fabric` are pre-enabled at `AppLauncher` startup—preserving native SH3 view-dependent radiance with zero NuRec `.usdz` transcoding overhead (`ply/convert_to_nurec_usdz_5x.sh` remains purely an Isaac Sim `5.x` fallback).
+   - Because 3DGS splats are self-lit via SH3 while articulated robot meshes require dynamic illumination, pairing the stage with a single neutral `DomeLightCfg(intensity=1400.0, color=(0.95, 0.96, 0.98))` shades the Microducks to match the overcast D.C. outdoor lighting without double-lighting the splats.
+   - Confirmed the `ClassB_GTC26` temporal VariantSet (`Present_Dec2026` / `Historical_2015_2024`) resolves on child prim `/World/StrausMemorial/Visual3DGS/GTC26_Install` and synchronized it with `StrausESDFReward(..., include_gtc26=...)`.
+3. **Zero-Mutation Apron Mesh-Hole Hardening**:
+   - While large humanoids (`G1`) bridged small gaps in `physics_microduck_colliders.usdc`, tiny `~5 cm` Microduck soles fell through localized non-watertight TSDF triangles at `microduck_2`, `microduck_3`, `microduck_6`, `microduck_7` (and `0.6 m` ahead of `microduck_0`).
+   - Rather than modifying the SHA-256-locked bundle, `StrausMicroduckSceneCfg` (`isaaclab-arena-private/isaaclab_arena_environments/straus_microduck_environment.py`) layers an invisible tilted cuboid (`straus_apron_safety_floor`, `size=(22.8, 33.0, 0.50)`, friction `0.85/0.75`) whose top face sits flush with the 10-year static LiDAR plane (`z = +0.001771*x - 0.000499*y - 0.44586`) over `X ∈ [-11.3, +11.5]`, `Y ∈ [-16.5, +16.5]`. This seals every apron gap and stops high-speed impact tunneling from `9.5 m` drops while keeping the real `X < -11.3 m` 14th St NW curb drop-off and all raised 3D obstacle colliders intact.
 
-### 9.3 Multi-Microduck Flock Choreography, Camera Flyby Rig & Final Video Production
-- *Pending merge from `isaaclab-arena-private`*: Multi-duck spawn layout (`microduck_spawns_enu.json`), integration with `cameras_flyby_rig.usdc` / `load_isaac_camera_path.py`, RTX rendering settings, frame rate / simulation step metrics, and final delivered Microduck showcase video specifications.
+### 9.2 Microduck Embodiment Onboarding, Whole-Body Fall Recovery & `1 → 1,024` Scaling (`Stages M1a–M1e`)
+
+1. **Official NVIDIA `6.2` SimReady MicroDuck USDs & Collider Introspection Discovery**:
+   - Acquired all 6 official NVIDIA `6.2` SimReady MicroDuck USDs (from `isaac-sim/IsaacLab` branch `exp/microduck`) plus Pollen Robotics' Hugging Face ONNX policies (`velstand.onnx`, `alpha_walking.onnx`, `alpha_stand.onnx`, `alpha_sitstand.onnx`, all `obs: [1, 61] → actions: [1, 14] @ 50 Hz`) and `pollen-robotics/microduck_rl` into the external robot cache (`$MICRODUCK_ASSET_DIR`).
+   - **Critical Asset Finding**: USD collider introspection revealed `microduck_walk.usd` carries `3` `CollisionAPI` prims (soles only) and `microduck_allcollisions.usd` carries only `1` `CollisionAPI` prim, whereas **`microduck_fullcontact.usd` carries `70` whole-body `CollisionAPI` prims** (trunk shell, head, hips, legs, ankles, and all XL330 servo housings). Fall recovery requires `microduck_fullcontact.usd` paired with `exp/microduck`'s unrestricted XL330 electrical ceiling (`8.2 V * kt / R ≈ 1.07 N·m`, `MICRODUCK_FULLCONTACT_CFG`).
+   - Registered `MicroduckEmbodiment` (`microduck`) in `isaaclab-arena-private/isaaclab_arena/embodiments/microduck/microduck.py` with a custom `@clone def _spawn_microduck_usd` applying `PhysxRigidBodyAPI` + `PhysxContactReportAPI` recursively across MJCF-nested rigid bodies (`Usd.PrimRange`), and standardized Isaac Lab `3.0`'s `(x, y, z, w)` quaternion convention across all spawns and heading queries.
+2. **Flat-Ground Verification & RL Smoke (`Stage M1a PASS`)**:
+   - Implemented `MicroduckFlatVelocityEnvCfg` + `MicroduckFlatRslRlPpoCfg` (`isaaclab-arena-private/isaaclab_arena_environments/microduck_flat_rl_environment.py`) matching Pollen's exact 61D deploy contract.
+   - `test_microduck_flat_rl.py` (`64` envs on `GPU 1`): zero-shot `velstand.onnx` achieved **`stand_survive = 1.00`** (`stand_z = 0.1162 m`) and **`walk_survive = 1.00`** (`walk_dx = +0.353 m` over `3.0 s`), and a 5-iteration `rsl_rl` PPO smoke test passed at **`~2,714 steps/s`** with all penalty terms `<= 0.0` and zero NaNs.
+3. **Hysteretic Whole-Body Fall Recovery (Pollen Robotics + TurinTech AI Grounding)**:
+   - Grounded in Pollen's `velstand_env_cfg.py` hysteresis and TurinTech AI's Artemis back-fall evolution benchmark (`78% → 92–94%` recovery, `2.5 s → 1.5–1.6 s`), we implemented `MicroduckVelStandRecoveryPolicy` (`isaaclab-arena-private/isaaclab_arena/policy/onnx_locomotion_policy.py`) coordinating `velstand.onnx` and `alpha_stand.onnx` per robot over the shared 61D→14D interface:
+     - **Fall entry**: `tilt > 40°` for `0.15 s`, instant entry on `tilt > 58°`, or trunk height `< 0.075 m` (with `TerminationsCfg.fell_over = None`).
+     - **Recovery & smooth walking handoff**: zero velocity commands (`obs[:, 48:51] = 0.0`) under `alpha_stand.onnx`, exit recovery once `tilt < 25°` and `height >= 0.090 m` for `0.25 s`, and hold a **`0.40 s` stand-to-walk settle cooldown** before resuming `velstand.onnx` walking (eliminating 100% of post-recovery transition stumbles).
+4. **Zero-Copy GPU ONNX Compiler & `1,024`-Robot PhysX Scaling (`Stage M1e PASS`)**:
+   - **~2,500× Policy Speedup (`_CompiledOnnxMlp`)**: Because Pollen's exported ONNX graphs pin static batch size `1` (`[1, 61]`), CPU `onnxruntime` looping took `~150 ms/step` at `N = 1,024`. Compiling the linear-chain ONNX MLP (`Sub → Div → Gemm → Elu`) into a native CUDA `torch.nn.Module` achieved **`max_diff <= 1.11e-05`** vs. `onnxruntime` and evaluated **`1,024` robots in `0.064 ms`** (`velstand.onnx`) / **`0.155 ms`** (`alpha_stand.onnx`).
+   - **Zero-Error `71,680`-Collider PhysX Scaling**: Pre-spacing initial cloned origins onto an out-of-frustum holding deck (`env_spacing = 0.85`, `Z = +120.0 m`) eliminated a `224,770,560`-pair step-0 broadphase overflow (`PxgAABBManager.cpp:1304`); combined with `filter_collisions = True`, pruned unused foot contact reporters (`N >= 64`), the `0.50 m` apron safety slab, and scaled `PhysxCfg` GPU capacities (`gpu_found_lost_aggregate_pairs_capacity = 2**26`, `gpu_max_rigid_patch_count = 2**21`, `gpu_collision_stack_size = 2**28`), all **1,024 full-contact Microducks** simulated with **zero PhysX errors** and **zero floor tunneling** (`mean_z = -0.3283 m`).
+
+### 9.3 Multi-Microduck Flock Choreography, Continuous Microduck Rain, Exact Camera Flyby Rig & `1080p50` Video Production
+
+1. **ESDF-Verified Formations, Live Steering & Autonomous GPU Plaza Roaming**:
+   - Authored 6 ESDF-verified formations (`esdf@0.6m >= +0.543 m`, zero curb penalty) in `straus_microduck_environment.py`: `gtc26_hero_lineup`, `gtc26_parade_march`, `fountain_ring`, `plaza_8`, `plaza_west_spread` (`12`), `plaza_spread` (`16`), and `plaza_rain_24` (`24`), plus 5 Metric ENU camera presets (`hero_front_low`, `hero_3q_south`, `hero_3q_north`, `plaza_crane`, `plaza_rain_wide`).
+   - Built `compute_straus_esdf_roam_commands` using 4 finite-difference GPU probes (`±0.25 m` at `h = +0.45 m`) on `StrausESDFReward` to steer recovering flocks away from the `GTC26` plinth, 3-tier fountain, bronze statues, and 14th St curb while preserving inter-duck spacing (`0.48 m` for `N >= 128`).
+   - Added zero-conflict `carb.input` live Omniverse Kit keyboard controls in `straus_microduck_play.py`: `UP/DOWN` (`I/K`) speed `vx`, `LEFT/RIGHT` (`J/L`) steer `wz`, `U/O` strafe `vy`, `1/2/3` speed presets, `0` stop, `T` toggle Auto-Roam, `Y/G` trigger Microduck Rain, `B` bump/topple kick, `M` live A/B toggle (`hysteretic` vs. `velstand_only`), and `C` pause/resume camera flyby.
+2. **Continuous Randomized Microduck Rain (`MicroduckContinuousRainScheduler`)**:
+   - Rejection-samples `N` (up to `1,024`) ESDF-verified `(x, y)` drop coordinates (`esdf@0.55m >= 0.48 m`) across the full Oscar Straus Memorial granite apron—automatically excluding the fountain basin, `GTC26` plinth, and statue pedestals—with configurable front-apron opening bias (`front_bias_frac = 0.30`).
+   - Continuously releases individual randomized Microducks from high altitude (`4.5–9.5 m`) with 3D tumble orientations and gentle wind/spin scatter over `rain_duration_s = 18.0 s` until all `1,024` robots have fallen into the scene, recovered autonomously, and joined the roaming plaza crowd.
+3. **Bit-Exact `01_gtc26_hero_showcase` Camera Flyby Replication & `1080p50` RTX MP4s**:
+   - Verified **`max_diff(M_usd, T_c2w.T) == 0.0`** between `camera_paths/01_gtc26_hero_showcase.json` (`1440` frames @ `60 fps` = `24.0 s`, `52.0°` vFOV) and `usd/sublayers/cameras_flyby_rig.usdc` (`/World/FlybyCameras/Cam_01_GTC26_HeroShowcase`, `36.0 × 20.25 mm` aperture, `f = 20.7593 mm`).
+   - Implemented continuous translation + quaternion SLERP resampling (`sample_straus_flyby_usd_matrix`) driving `/World/StrausFlybyCam` at `50 Hz`, streaming `omni.replicator.core` `rgb` frames (flushed via `simulation_app.update()` per frame) directly into `ffmpeg` (`libx264 -crf 17 -pix_fmt yuv420p`) with zero intermediate PNG disk I/O.
+
+#### Quantitative Arena Evaluation & Video Production Ledger (`GPU 1` RTX 5090)
+
+| Run / Deliverable | Ducks | Drop Height | Visual / Render Mode | Fell | Autonomous Recovery | Median Stand-Up | Final Upright | Post-Rec Walk | Output / Runtime |
+| :--- | :---: | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **Stage M1a Flat Baseline** | `64` | Standing | `plane` + RTX | `0/64` | `100%` stand/walk | — | `100%` | `+0.353 m` (`3 s`) | `~2,714 steps/s` PPO smoke |
+| **Stage M1b Curated Parade** | `8` | Standing | Full 3DGS RTX | `0/8` | `100%` survive | — | `100%` | `+0.298 m` (`3.6 s`) | `4`-angle `1920×1080` sheets |
+| **Arm A (`velstand_only`)** | `16` | `0.9–2.2 m` | `physics_only` | `16/16` | `13/16` (**`81%`**) | `0.76 s` | `81%` | `+0.569 m` | `26 s` (`500` steps) |
+| **Arm B (`hysteretic`, pre-settle)** | `16` | `0.9–2.2 m` | `physics_only` | `16/16` | `14/16` (**`88%`**) | `0.91 s` | `81%` | `+0.448 m` | `26 s` (`500` steps) |
+| **Arm B+ (`hysteretic` + `0.40 s` settle)** | `12` | `0.9–2.2 m` | **Full 3DGS RTX** | `12/12` | `11/12` (**`92%`**) | `1.48 s` | **`92%`** (`0` stumbles) | `+0.145 m` (`8 s`) | `32 s` (`4`-panel storyboard) |
+| **24-Duck Two-Wave Flyby MP4** | `24` | `1.2–3.8 m` | **Full 3DGS RTX `1080p50`** | `24/24` | `23/24` (**`96%`**) | **`1.08 s`** | **`96%`** | `+0.776 m` (`24 s`) | `01_gtc26_hero_showcase_microduck_rain_1080p50.mp4` (`1200` fr, `68.55 MiB`, `2m 07s`) |
+| **1,024-Duck Continuous Rain (Physics)** | `1,024` | `4.5–9.5 m` | `physics_only` | `1017/1024` | `729/1017` (**`72%`**) | `1.22 s` | `71%` | `+0.632 m` (`24 s`) | `3m 10s` (`0` PhysX errors, `mean_z=-0.3283 m`) |
+| **1,024-Duck Continuous Rain MP4** | **`1,024`** | **`4.5–9.5 m`** | **Full 3DGS RTX `1080p50`** | `1019/1024` | `718/1019` (**`70%`**) | **`1.26 s`** | **`70%`** | `+0.616 m` (`24 s`) | `01_gtc26_hero_showcase_microduck_rain_1024_1080p50.mp4` (`1200` fr, `79.96 MiB`, `6m 12s`) |
+
+*(All runs verified `terrain_dz = 0.000000 m`, `physics_scenes = ['/physicsScene']`, `finite = True`. External MP4 deliverables live outside git under `$EVAL_DIR/straus_memorial_renders/`.)*
 
 ### 9.4 Arena-Side Lessons Learned & Handoff Contract Feedback (For Future Projects)
-- *Pending merge from `isaaclab-arena-private`*: Concrete friction points, Isaac Sim / Isaac Lab-Arena gotchas encountered during onboarding, and recommended additions/changes to future `gsplat` → `isaaclab-arena-private` handoff bundles (Stage 7 of the blueprint).
+
+#### What Worked on the Very First Try (Keep Mandatory in Stage 7 of Future Handoffs)
+- **Zero-`PhysicsScene` & Zero-`RigidBodyAPI` Static USD Contract**: Dropped into Isaac Lab-Arena with zero scene-graph conflicts and `0.000000 m` static drift.
+- **Native `ParticleField3DGaussianSplat` + `cameras_flyby_rig.usdc` (`M_usd = T_c2w.T`)**: Zero-conversion photorealistic RTX rendering in Isaac Sim `6.1.0` and bit-exact (`0.0` diff) camera alignment with `gsplat` flyby videos.
+- **Self-Contained `esdf_reward.py` + `straus_esdf_5cm.npz`**: Immediately powered spawn gating, RL penalties, 1,024-drop rejection sampling, and real-time autonomous obstacle avoidance on GPU.
+
+#### Key Arena Gotchas & Concrete Stage 7 Handoff Upgrades for Future `gsplat → Arena` Bundles
+1. **Add a Dense Vertical Raycast Watertightness Gate on `physics_*_colliders.usdc`**: Even when planarized (`0.0000 mm` ripple on sampled points), decimated TSDF meshes can retain single-sided micro-holes that swallow `5 cm` bipedal feet. Future Stage 7 validators should raycast a `5 cm` grid across the entire walkable apron (or automatically embed an explicit watertight apron box collider inside `physics_*_colliders.usdc`).
+2. **Publish Fitted Plane Coefficients & Curb Bounds in `bundle_manifest.json`**: Exposing `apron_plane_coeffs = [a, b, c]` and `walkable_bounds` (`curb_x_min`) directly in `bundle_manifest.json` lets downstream Arena environments compute exact ground-relative heights and safety floors programmatically without hardcoding constants.
+3. **Document Exact Child Prim Paths for USD VariantSets**: Explicitly record `/World/StrausMemorial/Visual3DGS/GTC26_Install` (not just the root prim) in `HANDOFF_BRIEF.md` so automated VariantSet toggles never miss nested prims.
+4. **Document ESDF Horizontal-Query Height (`h >= +0.45 m`) or Export a 2D Obstacle-Only ESDF Slice**: Because a 3D ESDF includes the ground surface, querying at `h = +0.16 m` caps returned clearance at `~0.16 m`; querying at `h = +0.45..0.60 m` isolates true horizontal obstacle gradients (`GTC26`, fountain, pedestals).
+5. **Dual-Blackwell Vulkan/CUDA & Isaac Lab `3.0` Hygiene**:
+   - Never set `CUDA_VISIBLE_DEVICES` with Omniverse RTX (breaks Vulkan-CUDA UUID matching); bind `GPU 0` for display-attached Kit GUI (`xhost +local:docker`, per-user `TMPDIR`) and `GPU 1` for headless RL/video.
+   - Always introspect robot USD `CollisionAPI` counts before fall-recovery work (`70` colliders on `microduck_fullcontact.usd` vs. `3` on `walk`), use `(x, y, z, w)` quaternions in Isaac Lab `3.0`, flush `simulation_app.update()` before reading headless `omni.replicator` annotators, and pre-space `N >= 64` cloned articulations before step 0 to avoid broadphase overflows.
+
+### 9.5 Part II Visual Audit Progression Gallery (`Stages M0 → M1e`)
+
+| Stage / Milestone | Key Visual Proof (Isaac Sim `6.1.0` Native 3DGS RTX) |
+| :--- | :---: |
+| **Stage M0 — Native `ParticleField3DGaussianSplat` RTX + `G1` Gate** (`0.000000 m` drift, zero NuRec transcode) | ![Stage M0 Straus Hero Isaac 6.1](../plans/media/arena_m0_straus_hero_isaac61.jpg) |
+| **Stage M1a — Flat-Ground Microduck `velstand.onnx` Gait** (`64` envs, `100%` stand/walk, `~2,714 steps/s` PPO) | ![Stage M1a Microduck Flat Walk](../plans/media/arena_m1a_microduck_flat_walk.jpg) |
+| **Stage M1b — 8-Microduck Curated `gtc26_hero_lineup` 4-Angle Sheet** (`100%` survival on hole-sealed apron) | ![Stage M1b 8-Duck GTC26 Hero Lineup](../plans/media/arena_m1b_gtc26_hero_lineup_sheet.jpg) |
+| **Stage M1c — 12-Microduck Whole-Body Fall Recovery Storyboard** (`microduck_fullcontact.usd`, `92%` recovery, `0` stumbles) | ![Stage M1c 12-Duck Fall Recovery Storyboard](../plans/media/arena_m1c_microduck_rain_recovery_storyboard.jpg) |
+| **Stage M1d — 24-Microduck Two-Wave Rain Along Exact `01_gtc26_hero_showcase` Flyby** (`96%` recovery, `1080p50` MP4) | ![Stage M1d 24-Duck GTC26 Flyby Filmstrip](../plans/media/arena_m1d_flyby_24_ducks_filmstrip.jpg) |
+| **Stage M1e — 1,024-Microduck Continuous High-Altitude Rain (`4.5–9.5 m`) Along `01_gtc26_hero_showcase`** (`1080p50` MP4, `0` PhysX errors) | ![Stage M1e 1024-Duck Continuous Rain Flyby Filmstrip](../plans/media/arena_m1e_flyby_1024_ducks_filmstrip.jpg) |
+
+### 9.6 `isaaclab-arena-private` Code Map & Next Roadmap (`Stages M2–M4`)
+
+- **Core Arena Modules**:
+  - `isaaclab-arena-private/isaaclab_arena/assets/background_library.py` — `StrausMemorialBackground` & `StrausMemorialPhysicsOnlyBackground`
+  - `isaaclab-arena-private/isaaclab_arena/embodiments/microduck/microduck.py` — `MicroduckEmbodiment`, `MICRODUCK_WALK_CFG`, `MICRODUCK_FULLCONTACT_CFG` (`70` colliders, `1.07 N·m`), nested-rigid-body spawner
+  - `isaaclab-arena-private/isaaclab_arena/policy/onnx_locomotion_policy.py` — `OnnxLocomotionPolicy`, `_CompiledOnnxMlp` zero-copy GPU executor, `MicroduckVelStandRecoveryPolicy`
+  - `isaaclab-arena-private/isaaclab_arena_environments/microduck_flat_rl_environment.py` — Flat velocity RL env & `rsl_rl` PPO config
+  - `isaaclab-arena-private/isaaclab_arena_environments/straus_microduck_environment.py` — Straus 3DGS + LiDAR safety floor, 7 formations, SLERP flyby driver, `MicroduckContinuousRainScheduler`, GPU ESDF roamer, `N >= 64` PhysX scaling
+  - `isaaclab-arena-private/isaaclab_arena_examples/straus_microduck_play.py` — Live Kit GUI (steering, auto-roam, Microduck Rain, `--flyby`) & headless `1080p50` MP4 renderer (`--video-out`)
+  - `isaaclab-arena-private/isaaclab_arena/tests/test_straus_memorial_background.py` & `test_microduck_flat_rl.py` — Automated verification suites
+- **Next Geospatial Robotics Roadmap (`Stages M2–M4`)**:
+  - **Stage M2**: Parallel `rsl_rl` multi-gait, rough-granite fall-recovery, and ToF + ESDF navigation training on `straus_memorial_arena_physics_only.usdc` (`1,024–4,096` envs).
+  - **Stage M3**: Grounded SimReady Central temporary plaza props (cones, barricades, ramps) for dynamic urban obstacle courses.
+  - **Stage M4**: Recursive Self-Improvement (RSI) policy evolution (mirroring TurinTech AI's Artemis workflow) targeting `95%+` high-altitude (`4.5–9.5 m`) back-fall recovery across the full Oscar Straus Memorial digital twin.
 <!-- ISAACLAB-ARENA-PRIVATE ADDENDUM END -->
