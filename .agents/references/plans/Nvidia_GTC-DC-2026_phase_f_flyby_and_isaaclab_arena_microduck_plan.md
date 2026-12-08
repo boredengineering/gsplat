@@ -1,6 +1,6 @@
 # Phase F Master Plan: Backup-Gated Cinematic Flyby, Visual Polish & Isaac Lab-Arena Multi-Microduck Integration
 
-- **Status**: **SCAFFOLDED & READY FOR EXECUTION (`F.0 → F.1 → F.2 → F.3 → F.4`)**
+- **Status**: **STAGES F.0 & F.1 COMPLETE & AUDITED (`F.0` Immutable Backup #1 Locked + 3 Baseline `1080p60` Flyby MP4s + Clipping/Sky Audit Verified) → READY FOR STAGE F.2 (Visual Polish & `F.0 vs. F.2` A/B)**
 - **Parent Plan**: [`Nvidia_GTC-DC-2026_plan.md`](Nvidia_GTC-DC-2026_plan.md)
 - **Phase E Plan**: [`Nvidia_GTC-DC-2026_phase_e_simready_openusd_plan.md`](Nvidia_GTC-DC-2026_phase_e_simready_openusd_plan.md)
 - **Forensic PBR Post-Mortem**: [`../notes/phase-e-mesh-pbr-visual-postmortem.md`](../notes/phase-e-mesh-pbr-visual-postmortem.md)
@@ -76,6 +76,20 @@ Authored in exact `nerfview` OpenGL `4×4` JSON format so they load seamlessly i
 
 ### F.1 Exit Gate
 - All 3 `camera_paths/*.json` load cleanly in `examples/simready_viewer.py` (`Load Camera Path`), `examples/render_flyby_video.py` passes `lint/format-code.sh --check`, all 3 baseline `1080p60` MP4s play cleanly (`ffprobe` verified, zero NaN/dropped frames), and `media/phase_f1_baseline_flyby_audit.jpg` is visually audited.
+
+### F.0 & F.1 Executed Results & Live Baseline Flyby Audit (`PASS`)
+- **Stage F.0 Immutable Backup #1 (`gsplat_3dgs/backups/f0_phase_c_plus_baseline/`)**: Locked read-only (`chmod -R a-w`, `1000:1000`), `12/12` `sha256sum -c` PASS (`2.33 GiB`, matching live `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply`).
+- **Stage F.1 Baseline `1080p60` Flyby MP4s (`results/dji_0492_phase_c_plus/videos/baseline_f0/`)**:
+  - `01_gtc26_hero_showcase_f0.mp4`: `1,440` frames (`24.0 s @ 60 fps`, `38.88 MiB`, rendered in `22.62 s`)
+  - `02_straus_architectural_flyby_f0.mp4`: `1,800` frames (`30.0 s @ 60 fps`, `48.81 MiB`, rendered in `27.85 s`)
+  - `03_microduck_ego_parade_f0.mp4`: `1,080` frames (`18.0 s @ 60 fps`, `25.49 MiB`, rendered in `17.13 s`)
+- **4 Exact Visual Findings Logged from `media/phase_f1_baseline_flyby_audit.jpg` for Stage F.2**:
+  1. **Row 4 Clipping Proof**: Current viewer default `far_plane = 100 m` clips a huge black hole across the distant DC skyline & sky, completely fixed by `far_plane = 500 m`.
+  2. **Row 3 (`Frame 1079` Microduck Ego Sky Hole & Rim Clearance)**: Upward-looking ego view reveals a black uncolored zenith sky patch above the NW building roofline (fixed by widening the `r = 360 m` smooth overcast sky shell to a full `360°` upper-zenith cap `el >= 18°`), and the spline grazed the outer fountain rim (fixed by adding open-apron waypoints).
+  3. **Row 2 (`Frame 1799` NW Floating Cloud & `Frame 1285` Overhead Wisps)**: North elevated bird's-eye camera exposed a secondary NW floating sky plume (`Y > +14 m`) plus overhead wisps in front of the upper Reagan roofline.
+  4. **Row 2 (`Frame 0000`)**: Minor dark curb-edge shadow smudges along 14th St NW.
+
+![Phase F.1 Baseline 1080p60 Flyby & Viewer far_plane Clipping Audit](media/phase_f1_baseline_flyby_audit.jpg)
 
 ---
 
