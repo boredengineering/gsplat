@@ -190,6 +190,14 @@ def main():
         output_dir=Path(args.output_dir),
         mode="rendering",
     )
+    # Stage F.2 clipping & antialiasing fix: Metric ENU skyline extends to 175m and sky cap to 360m
+    _viewer.render_tab_state.far_plane = 500.0
+    _viewer.render_tab_state.rasterize_mode = "antialiased"
+    _viewer._rendering_tab_handles["near_far_plane_vec2"].value = (
+        _viewer.render_tab_state.near_plane,
+        500.0,
+    )
+    _viewer._rendering_tab_handles["rasterize_mode_dropdown"].value = "antialiased"
 
     # Optional co-registered Metric ENU overlays (all hidden by default for pure photorealistic 3DGS!)
     esdf_data = None

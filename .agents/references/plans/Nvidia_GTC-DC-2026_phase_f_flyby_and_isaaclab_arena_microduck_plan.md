@@ -1,6 +1,6 @@
 # Phase F Master Plan: Backup-Gated Cinematic Flyby, Visual Polish & Isaac Lab-Arena Multi-Microduck Integration
 
-- **Status**: **STAGES F.0 & F.1 COMPLETE & AUDITED (`F.0` Immutable Backup #1 Locked + 3 Baseline `1080p60` Flyby MP4s + Clipping/Sky Audit Verified) → READY FOR STAGE F.2 (Visual Polish & `F.0 vs. F.2` A/B)**
+- **Status**: **ALL STAGES F.0–F.4 COMPLETE, VERIFIED & DELIVERED (`F.0` & `F.3` Immutable Backups Locked, `596.2 FPS` F.2 Visual Champion, 4 Polished `1080p60` Flyby & A/B MP4s, `0`-Error Arena OpenUSD `26.11` Handoff Bundle Ready for `isaaclab-arena-private`)**
 - **Parent Plan**: [`Nvidia_GTC-DC-2026_plan.md`](Nvidia_GTC-DC-2026_plan.md)
 - **Phase E Plan**: [`Nvidia_GTC-DC-2026_phase_e_simready_openusd_plan.md`](Nvidia_GTC-DC-2026_phase_e_simready_openusd_plan.md)
 - **Forensic PBR Post-Mortem**: [`../notes/phase-e-mesh-pbr-visual-postmortem.md`](../notes/phase-e-mesh-pbr-visual-postmortem.md)
@@ -165,10 +165,11 @@ Microducks are `~25–35 cm` tall with tiny flat bipedal feet; `1–2 cm` Marchi
    - Author `gsplat_3dgs/tools/isaaclab_arena/convert_to_nurec_usdz_5x.sh` (host script converting `straus_gtc26_phase_f2_metric_enu.ply` → `straus_phase_f2_nurec.usdz`) + matching `straus_memorial_arena_scene_5x.usdc` pairing `.usdz` + `physics_microduck_colliders.usdc` (zero `PhysicsScene`).
 4. **Validation Gate**: `pxr.UsdValidation` (`30` validators) → **`0` errors, `0` warnings**, plus explicit assertions verifying **zero `PhysicsScene` prims**, **zero `RigidBodyAPI`** on static colliders, **`purpose == "guide"`**, and relative `./` paths.
 
-### F.4.4 Stage F.4C — Ready-to-Drop Isaac Lab-Arena Multi-Microduck Pack (`gsplat_3dgs/tools/isaaclab_arena/`)
-1. **`straus_memorial_background.py`**: Clean Isaac Lab-Arena `Background` / `Scene` wrapper supporting `mode ∈ {"isaac6_3dgs", "isaac5_nurec", "physics_only_rl"}` and `class_b_variant ∈ {"Present_Dec2026", "Historical_2015_2024"}`.
-2. **`esdf_reward.py`**: GPU-vectorized PyTorch trilinear query wrapper loading `results/dji_0492_phase_e_simready/physics/straus_esdf_5cm.npz` onto CUDA (`O(1)` batched queries for `1,024+` envs) delivering smooth obstacle-clearance and curb-drop-off avoidance rewards, complete with a standalone unit test verifying all 8 spawn poses!
-3. **`microduck_plaza_flock_env.py`**: Single-plaza multi-Microduck showcase (`microduck_0 .. microduck_7`) using our **8 live-verified ESDF-clear Metric ENU spawn poses** (probed against 10-year static LiDAR & `straus_esdf_5cm.npz` at `Z_gnd + 0.35 m`; tight south bench spot `(-5.5, -9.5)` at `+0.050 m` excluded):
+### F.4.4 Stage F.4C — Self-Contained `isaaclab-arena-private` Handoff Package (`gsplat_3dgs/handoff/straus_memorial_isaaclab_arena_v1/`)
+Rather than duplicating `isaaclab-arena-private` internal classes inside `gsplat`, Stage F.4 delivers a self-contained, SHA-256-verified handoff bundle cleanly separating 3DGS/USD/ESDF asset production (`gsplat`) from native Arena registration & embodiment wiring (`isaaclab-arena-private`):
+1. **`HANDOFF_BRIEF.md`**: Agent-to-agent contract specifying **`object_min_z <= -1.0`** (`Z_enu ≈ -0.45 m` plaza, `-0.84 m` 14th St), **`reset_nested_physics = False`**, Isaac Sim `6.1.0` `ParticleField` vs. `omni.rtx.spg` NuRec `.usdz` verification, and a 2-step rollout (`g1` biped scene validation first → Pollen Robotics / Open Duck Mini Microduck URDF/MJCF → USD onboarding).
+2. **`physics/esdf_reward.py`**: Standalone GPU-vectorized PyTorch trilinear `StrausESDFReward` (zero Isaac Sim dependency, with analytical `ClassB_GTC26` CSG union) delivering `O(1)` batched obstacle-clearance and 14th St curb drop-off rewards across `1,024+` parallel envs.
+3. **`physics/microduck_spawns_enu.json`**: Machine-readable JSON of all **8 live-verified ESDF-clear Metric ENU spawn poses** (probed against 10-year static LiDAR & `straus_esdf_5cm.npz` at `Z_gnd + 0.35 m`; tight south bench spot `(-5.5, -9.5)` at `+0.050 m` excluded):
 
 | Robot ID | Plaza Location | Exact Metric ENU `(X, Y)` (m) | Ground `Z_gnd` (m) | Spawn `Z` (`+3 cm`) | `5 cm` ESDF Clearance | Initial Yaw (Facing) |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
@@ -181,10 +182,32 @@ Microducks are `~25–35 cm` tall with tiny flat bipedal feet; `1–2 cm` Marchi
 | **`microduck_6`** | Near North Statue (*Justice*) | `(-4.00, +13.50)` | `-0.461` | `-0.431` | **`+0.400 m`** | `-60°` (SE → plaza) |
 | **`microduck_7`** | Near South Statue (*Reason*) | `(-4.00, -14.00)` | `-0.426` | `-0.396` | **`+0.357 m`** | `+60°` (NE → plaza) |
 
-4. **`microduck_rl_training_cfg.py`**: High-throughput `num_envs = 1024` shared-collider headless RL configuration (`straus_memorial_arena_physics_only.usdc` + `esdf_reward.py`), with a single `--eval_visual` flag switching back to `straus_memorial_arena_scene.usdc` for camera-based evaluation & demo recording.
+4. **`ply/convert_to_nurec_usdz_5x.sh`**: Host helper to convert `ply/straus_gtc26_phase_f2_metric_enu.ply` → `usd/sublayers/visual_phase_f2_nurec.usdz` if Isaac Sim `6.1.0` `omni.rtx.spg` (as in `MarbleKitchenBackground`) requires a NuRec `.usdz` instead of native `ParticleField3DGaussianSplat`.
 
 ### F.4.5 Final Non-Regression Integrity Audit
 - Re-run `sha256sum -c gsplat_3dgs/backups/f0_phase_c_plus_baseline/SHA256SUMS.txt` (on archive files) and `sha256sum -c gsplat_3dgs/backups/f3_visual_polished/SHA256SUMS.txt` (including live `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply`) to prove Stage F.4 robotics packaging made **zero** unintended mutations to our polished visual scene!
+
+---
+
+## Executed Stage F.2, F.3 & F.4 Results & Verification Log (`PASS`)
+
+### Stage F.2 — Zero-Jitter Visual Polish, `far_plane = 500 m` Fix & Side-by-Side `F.0` vs. `F.2` A/B (`PASS`)
+- **Viewer & Ego Path Fixes**: Updated [`examples/simready_viewer.py`](../../../examples/simready_viewer.py) to initialize `far_plane = 500.0` and `rasterize_mode = "antialiased"` (eliminating the `100 m` distant-skyline black clip); refined `03_microduck_ego_parade.json` (`20.0 s @ 60 fps = 1,200` frames) with open-apron granite walkway waypoints clearing the outer fountain rim.
+- **Zero-Jitter Surgical Polish (`results/dji_0492_phase_c_plus/f2_polish/`)**: Pruned `4,359` (`0.21%`) targeted defect splats (`1,850` NW floating cloud, `780` 14th St eastern curb smudges, `1,728` old partial sky shell) while keeping all `2,056,814` remaining `F.0` splats 100% untouched, appended a seamless **full-360° `r = 360 m` upper-zenith smooth overcast sky cap (`3,456` tangent disks, `el ∈ [16°, 89°]`)**, and applied NVIDIA `fVDB` Hilbert ordering (`247.4 ms` → **`596.2 FPS` / `1.68 ms` @ `1893×1065`**, **`80.07 dB`** Metric ENU SH-rotation identity; pure-static SSIM `-0.0008` vs. `F.0` from removing the `1,850` NW cloud splats, visually negligible and strictly cleaner in the A/B storyboard — noting expected grazing ground blur at 30 cm ego height if training pure ego-RGB vision policies).
+- **Polished `1080p60` Flyby & Side-by-Side A/B MP4s (`results/dji_0492_phase_c_plus/videos/polished_f2/`)**:
+  - `01_gtc26_hero_showcase_f2.mp4` (`38.89 MiB`, `1,440` frames), `02_straus_architectural_flyby_f2.mp4` (`48.83 MiB`, `1,800` frames), `03_microduck_ego_parade_f2.mp4` (`28.91 MiB`, `1,200` frames), and `ab_f0_vs_f2_flyby_compare.mp4` (`48.98 MiB`, `1,800` side-by-side frames).
+
+![Stage F.2 Before vs After Flyby A/B Audit](media/phase_f2_before_vs_after_flyby_ab.jpg)
+
+### Stage F.3 — Immutable Polished Visual Backup #2 (`PASS`)
+- Promoted verified F.2 champion to `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply` (`1000:1000`, verified SHA-256) and locked read-only archive `gsplat_3dgs/backups/f3_visual_polished/` (`13/13` `sha256sum -c` OK, `1.07 GiB`).
+
+### Stage F.4 — Self-Contained `isaaclab-arena-private` Handoff Bundle (`PASS`)
+- **Shared-NVMe Handoff Location**: `gsplat_3dgs/handoff/straus_memorial_isaaclab_arena_v1/` (symlinked cleanly at `results/dji_0492_phase_f_arena`, `12` files, `925.7 MiB`, `12/12` `sha256sum -c` OK).
+- **Microduck-Safe Smooth Planar Apron PhysX Collider (`physics_microduck_colliders.usdc`)**: Fitted granite walking apron plane `z = +0.00177*x - 0.00050*y - 0.4459` (`n = 4,821` 10-yr LiDAR pts, `1.57 cm` median residual) and smoothed `3,320` walking-apron vertices from **`p95 ripple 8.12 cm → 0.0000 mm max`**, preserving exact 3D triangle-mesh colliders on `GTC26` plinth, 3-tier fountain, carved steps, statue pedestals, and `~15 cm` 14th St curb (`purpose="guide"`, **zero `RigidBodyAPI`**, friction `0.85 / 0.75`).
+- **Zero-`PhysicsScene` Arena OpenUSD `26.11` Stages**: Both `usd/straus_memorial_arena_scene.usdc` (Isaac Sim 6.x visual + physics) and `usd/straus_memorial_arena_physics_only.usdc` (headless `1024`-env RL) passed all `30` `pxr.UsdValidation` validators with **`0` errors, `0` warnings, `0` total items**, and **`PhysicsScene = 0`**.
+- **GPU ESDF Reward & Spawns**: `physics/esdf_reward.py` (`StrausESDFReward` with analytical `ClassB_GTC26` CSG union) passed live CUDA unit tests across all `8` spawn poses (`+0.276 m` to `+0.329 m` torso clearance, `pen = 0.0`) and solid interiors (`-0.65 m` `GTC26`, `-0.275 m` fountain core); paired with `physics/microduck_spawns_enu.json`, `ply/convert_to_nurec_usdz_5x.sh`, and agent-to-agent `HANDOFF_BRIEF.md`.
+- **Non-Regression Integrity Audit**: Re-verified `12/12` `F.0` backup hashes, `13/13` `F.3` backup hashes, and byte-exact match with live `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply`.
 
 ---
 
