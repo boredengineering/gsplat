@@ -346,3 +346,42 @@ Rather than spending GPU time rebuilding a lower-fidelity visual mesh, we pivot 
    - **`pxr.UsdValidation` (`30` validators)**: **`0` errors, `0` warnings, `0` total items**!
    - **`gsplat` `3DGUT` Fisheye + `RGB+ED`**: Verified finite (`depth_med = 10.94 m`, `alpha_med = 1.000`) on `GPU1`.
    - **Clean [`examples/simready_viewer.py`](../../../examples/simready_viewer.py)**: Upgraded to render our photorealistic Phase C+ Metric ENU 3DGS on GPU (`background=False`, zero stock HDR skybox!) with co-registered toggleable `5 cm` ESDF obstacle contours (live Z-height slider), `50k`-tri static PhysX collider wireframe, and strictly opt-in parked `.glb` preview.
+
+---
+
+## Visualizing Phase E & Phase C+ Hybrid SimReady Outputs (`viser` & Host `ovrtx`)
+
+See [`../docs/visualizing-3dgs.md`](../docs/visualizing-3dgs.md) for the complete repository visualizer reference.
+
+1. **Live Hybrid SimReady Viewer in Container (`simready_viewer.py` on `:8080`)**:
+   ```bash
+   CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+   python examples/simready_viewer.py \
+     --ply results/dji_0492_phase_c_plus/straus_gtc26_phase_c_plus_metric_enu.ply \
+     --esdf results/dji_0492_phase_e_simready/physics/straus_esdf_5cm.npz \
+     --collider results/dji_0492_phase_e_simready/physics/straus_collision_mesh.ply \
+     --glb results/dji_0492_phase_e_simready/straus_memorial_pbr_viser_preview.glb \
+     --port 8080
+   ```
+   Open **`http://localhost:8080`**. All robotics/mesh overlays start hidden; use **`Hybrid SimReady Overlays`** in the sidebar to toggle:
+   - **Show 5cm Signed ESDF Contour** + **ESDF Slice Z (m)** slider
+   - **Show Static PhysX Collider (50k Wireframe)**
+   - **Show Parked E.2 PBR Mesh (Opt-In)** (loads the upright `17.41 MiB` Phase E.2 PBR `.glb`)
+
+2. **Compare Phase C GEOINT (`:8080`) vs. Phase C+ Chronological Cleanup (`:8081`)**:
+   ```bash
+   # Terminal 1 — Phase C Metric ENU (http://localhost:8080)
+   CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+   python examples/simready_viewer.py \
+     --ply results/dji_0492_phase_c_geoint/export/straus_gtc26_metric_enu.ply \
+     --port 8080
+
+   # Terminal 2 — Phase C+ F.0 Chronological Cleanup (http://localhost:8081)
+   CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+   python examples/simready_viewer.py \
+     --ply gsplat_3dgs/backups/f0_phase_c_plus_baseline/straus_gtc26_phase_c_plus_metric_enu.ply \
+     --port 8081
+   ```
+
+3. **Tier C Host Omniverse RTX (`ovrtx`) / Isaac Sim Validation**:
+   - Launch from the host workstation via `gsplat_3dgs/tools/simready/host_launch_isaac_sim_audit.sh` to inspect `results/dji_0492_phase_e_simready/usd/straus_memorial_simready.usdc` (4K PBR + HDR `LightingPreset` + `ClassB_GTC26` VariantSets) or `results/dji_0492_phase_c_plus/usd/straus_memorial_hybrid_3dgs_physx.usdc` (full 2.06M splats + PhysX static collider).

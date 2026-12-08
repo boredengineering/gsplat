@@ -478,3 +478,63 @@ Rather than relying on a single fixer for every failure mode, Phase B uses a **3
 | **3 (Next)** | **Phase B.1 (`Difix3D+`)** → escalate to **B.2 (`FreeFix`)** if text softens or **B.3 (`GSFixer` / `GEN3C` on GPU0 96 GB)** for aerial orbits | Medium (B.1 weights already cached; isolated SDPA venv) | **High** for occluded patches & elevated/extrapolated novel angles | **No** (isolated venv on `/mnt/models_fast`) |
 | **4** | **Phase C**: `Depth Anything V2` / `MoGe` / `DepthPro` + `pearson_depth_loss` & DC LiDAR `GEOID18` Sim(3) metric fusion + 3D Tiles | Medium–High (all 4 depth models + USGS tile already cached) | **High** for metric accuracy, roof/plaza context & GIS/Omniverse delivery | **No** (isolated venv on `/mnt/models_fast`) |
 | **5** | **Phase D.1 / D.2**: `2DGS` surfels (after targeted trainer fixes) or `GaussianWrapping` watertight textured mesh | Medium (D.1) / High (D.2) | **High** for flat letter faces or simulation/CAD/Blender meshes | **D.1: No / D.2: Dedicated sibling container** |
+
+---
+
+## Visualization & Milestone Progression Guide (All Phases: `v1` → `Phase F.2`)
+
+Full repository viewer reference: [`../docs/visualizing-3dgs.md`](../docs/visualizing-3dgs.md). Because `--network=host` is enabled and the devcontainer defaults to headless **GPU1 (RTX 5090, 32 GB)**, `viser` binds directly on `http://localhost:8080` (and `:8081` for side-by-side comparisons; avoid `:5555` and `:8000`).
+
+### Complete Milestone `.ply` / `.pt` Progression Table
+
+| Milestone | Path | Size | Coord Space | Viewer Command |
+| :--- | :--- | :---: | :---: | :--- |
+| **1. v1 Baseline (30k unmasked)** | `results/dji_0492_gpu1_30k/ply/point_cloud_29999.ply` | `213 MB` | Normalized | `python examples/simple_viewer.py --ply <path> --port 8080` |
+| **2. v2 Mask R-CNN (40k)** | `results/dji_0492_gpu1_v2_masked_40k/ply/point_cloud_39999.ply` | `390 MB` | Normalized | `python examples/simple_viewer.py --ply <path> --port 8080` |
+| **3. v2.1-HD SAM 2.1 (40k)** | `results/dji_0492_gpu0_v21_sam2_hd_40k/ply/point_cloud_39999.ply` | `620 MB` | Normalized | `python examples/simple_viewer.py --ply <path> --port 8080` |
+| **4. A.5 Dense 374f (45k clean)** | `results/dji_0492_gpu1_showcase_45k/ply/point_cloud_44999_clean.ply` | `412 MB` | Normalized | `python examples/simple_viewer.py --ply <path> --port 8080` |
+| **5. Phase B Difix3D+ (R2 clean)** | `results/dji_0492_phase_b_difix/round2/distilled_r2_clean.ply` | `428 MB` | Normalized | `python examples/simple_viewer.py --ply <path> --port 8080` |
+| **6. Phase C GEOINT (Normalized)** | `results/dji_0492_phase_c_geoint/c3b_aerial_geoint.ply` | `448 MB` | Normalized | `python examples/simple_viewer.py --ply <path> --port 8080` |
+| **7. Phase C GEOINT (Metric ENU)** | `results/dji_0492_phase_c_geoint/export/straus_gtc26_metric_enu.ply` | `448 MB` | **Metric ENU** | `python examples/simready_viewer.py --ply <path> --port 8080` |
+| **8. Phase D.1 2DGS Surfels** | `results/dji_0492_phase_d1_2dgs_30k/ckpts/ckpt_29999.pt` | `327 MB` | Normalized | `python examples/simple_viewer_2dgs.py --ckpt <path> --port 8080` |
+| **9. Phase C+ / F.0 Baseline** | `gsplat_3dgs/backups/f0_phase_c_plus_baseline/straus_gtc26_phase_c_plus_metric_enu.ply` | `464 MB` | **Metric ENU** | `python examples/simready_viewer.py --ply <path> --port 8080` |
+| **10. Phase F.2 Visual Polish** | `results/dji_0492_phase_c_plus/f2_polish/straus_gtc26_phase_f2_metric_enu.ply` | `464 MB` | **Metric ENU** | `python examples/simready_viewer.py --port 8080` *(default)* |
+
+### Key Interactive & Comparison Commands
+
+```bash
+# 1. Recommended default: Phase F.2 polished Metric ENU 3DGS + optional ESDF/PhysX/PBR overlays
+#    (sets far_plane=500.0 so the 175 m skyline & 360 m sky cap never clip, antialiased)
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+python examples/simready_viewer.py --port 8080
+
+# 2. Live side-by-side progress comparison on :8080 vs. :8081 (two browser tabs)
+#    Terminal 1 (Before, e.g., Phase C+ F.0 baseline -> http://localhost:8080):
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+python examples/simready_viewer.py \
+  --ply gsplat_3dgs/backups/f0_phase_c_plus_baseline/straus_gtc26_phase_c_plus_metric_enu.ply \
+  --port 8080
+#    Terminal 2 (After, Phase F.2 polished -> http://localhost:8081):
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+python examples/simready_viewer.py \
+  --ply results/dji_0492_phase_c_plus/f2_polish/straus_gtc26_phase_f2_metric_enu.ply \
+  --port 8081
+
+# 3. Inspect Phase F.4 smoothed Microduck planar apron collider on top of F.2 splats
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+python examples/simready_viewer.py \
+  --ply results/dji_0492_phase_c_plus/f2_polish/straus_gtc26_phase_f2_metric_enu.ply \
+  --collider results/dji_0492_phase_f_arena/physics/straus_microduck_collision_mesh.ply \
+  --port 8080
+
+# 4. Headless 1080p60 flyby or side-by-side A/B video render from saved nerfview camera paths
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+python examples/render_flyby_video.py \
+  --ply gsplat_3dgs/backups/f0_phase_c_plus_baseline/straus_gtc26_phase_c_plus_metric_enu.ply \
+  --compare_ply results/dji_0492_phase_c_plus/f2_polish/straus_gtc26_phase_f2_metric_enu.ply \
+  --camera_path results/dji_0492_phase_c_plus/camera_paths/02_straus_architectural_flyby.json \
+  --output results/dji_0492_phase_c_plus/videos/polished_f2/ab_compare.mp4
+```
+
+- **Saved `nerfview` Camera Paths** (`results/dji_0492_phase_c_plus/camera_paths/`): `01_gtc26_hero_showcase.json`, `02_straus_architectural_flyby.json`, `03_microduck_ego_parade.json`.
+- **Host OpenUSD / Isaac Sim Stages**: `results/dji_0492_phase_e_simready/usd/straus_memorial_simready.usdc`, `results/dji_0492_phase_c_plus/usd/straus_memorial_hybrid_3dgs_physx.usdc`, and `results/dji_0492_phase_f_arena/usd/straus_memorial_arena_scene.usdc` (via `gsplat_3dgs/tools/simready/host_launch_isaac_sim_audit.sh`).

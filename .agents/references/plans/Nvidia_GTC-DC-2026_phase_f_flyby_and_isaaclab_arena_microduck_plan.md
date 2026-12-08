@@ -220,3 +220,55 @@ Rather than duplicating `isaaclab-arena-private` internal classes inside `gsplat
 | **F.2** | `far_plane=500` + `antialiased` viewer fix, Smooth SW Overcast Sky Shell, Curb/Perimeter Polish | Side-by-side **`F.0` vs. `F.2`** video (`ab_f0_vs_f2_flyby_compare.mp4`) & metric A/B | Pure-Static PSNR `>= 28.05 dB`, SSIM `>= 0.8971`, LiDAR MAE `<= 56.01 cm`, `>= 580 FPS` `fVDB`, visual A/B PASS |
 | **F.3** | Immutable Backup #2 (`f3_visual_polished/`) | Frozen post-polish visual champion + videos (`SHA256SUMS.txt`, read-only) | `sha256sum -c` 100% PASS before ANY robotics work |
 | **F.4** | Microduck Planar-Apron PhysX Collider + Zero-`PhysicsScene` Arena USDs + Multi-Microduck Pack | Isolated in `results/dji_0492_phase_f_arena/` & `tools/isaaclab_arena/` | `pxr.UsdValidation` `0` errors/`0` warnings, `esdf_reward.py` PASS, `F.3` SHA-256 unchanged |
+
+---
+
+## Visualizing Phase F.2 Polished Outputs, `F.0` vs. `F.2` A/B & Microduck Collider
+
+See [`../docs/visualizing-3dgs.md`](../docs/visualizing-3dgs.md) for full viewer controls and troubleshooting.
+
+1. **Live Interactive Phase F.2 Polished Viewer (`simready_viewer.py` on `:8080`)**:
+   [`examples/simready_viewer.py`](../../../examples/simready_viewer.py) defaults directly to the F.2 polished Metric ENU `.ply` with `far_plane=500.0` (no 175 m skyline or 360 m sky-cap clipping) and `rasterize_mode="antialiased"`:
+   ```bash
+   CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+   python examples/simready_viewer.py --port 8080
+   ```
+   Open **`http://localhost:8080`**. Load any of the 3 saved `nerfview` flyby trajectories from `results/dji_0492_phase_c_plus/camera_paths/` (`01_gtc26_hero_showcase.json`, `02_straus_architectural_flyby.json`, `03_microduck_ego_parade.json`) inside the **Render / Camera Path** panel.
+
+2. **Inspect the Smoothed `0.0000 mm` Microduck Planar Apron Collider Overlay**:
+   ```bash
+   CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+   python examples/simready_viewer.py \
+     --ply results/dji_0492_phase_c_plus/f2_polish/straus_gtc26_phase_f2_metric_enu.ply \
+     --collider results/dji_0492_phase_f_arena/physics/straus_microduck_collision_mesh.ply \
+     --esdf results/dji_0492_phase_f_arena/physics/straus_esdf_5cm.npz \
+     --port 8080
+   ```
+   Toggle **Show Static PhysX Collider** and **Show 5cm Signed ESDF Contour** in the `Hybrid SimReady Overlays` panel.
+
+3. **Live Side-by-Side Before (`F.0`) vs. After (`F.2`) Comparison (`:8080` vs. `:8081`)**:
+   ```bash
+   # Terminal 1 — F.0 Baseline (http://localhost:8080)
+   CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+   python examples/simready_viewer.py \
+     --ply gsplat_3dgs/backups/f0_phase_c_plus_baseline/straus_gtc26_phase_c_plus_metric_enu.ply \
+     --port 8080
+
+   # Terminal 2 — F.2 Visual Polish (http://localhost:8081)
+   CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+   python examples/simready_viewer.py \
+     --ply results/dji_0492_phase_c_plus/f2_polish/straus_gtc26_phase_f2_metric_enu.ply \
+     --port 8081
+   ```
+
+4. **Pre-Rendered `1080p60` Flybys & Custom Re-Renders (`render_flyby_video.py`)**:
+   - Pre-rendered MP4s in `results/dji_0492_phase_c_plus/videos/polished_f2/`: `01_gtc26_hero_showcase_f2.mp4`, `02_straus_architectural_flyby_f2.mp4`, `03_microduck_ego_parade_f2.mp4`, and `ab_f0_vs_f2_flyby_compare.mp4`.
+   - Re-render any custom path or A/B split via [`examples/render_flyby_video.py`](../../../examples/render_flyby_video.py):
+     ```bash
+     CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+     python examples/render_flyby_video.py \
+       --ply gsplat_3dgs/backups/f0_phase_c_plus_baseline/straus_gtc26_phase_c_plus_metric_enu.ply \
+       --compare_ply results/dji_0492_phase_c_plus/f2_polish/straus_gtc26_phase_f2_metric_enu.ply \
+       --camera_path results/dji_0492_phase_c_plus/camera_paths/03_microduck_ego_parade.json \
+       --output results/dji_0492_phase_c_plus/videos/polished_f2/ab_microduck_ego.mp4
+     ```

@@ -231,3 +231,40 @@ All validation gates (`Stage 0`), multi-epoch chronological static-truth archivi
 - Because `docker` CLI and `/var/run/docker.sock` are not mounted inside this devcontainer, authored the complete host-executable Blackwell `sm_120` sibling container pack on fast storage:
   - `gsplat_3dgs/tools/GaussianWrapping/Dockerfile.blackwell_cu128` (`nvidia/cuda:12.8.1-devel-ubuntu22.04`, all 7 C++/EGL `-dev` headers, `torch==2.9.1+cu128`, `open3d==0.19.0`, `torch_geometric`, `TORCH_CUDA_ARCH_LIST="12.0"`).
   - `gsplat_3dgs/tools/GaussianWrapping/host_build_and_smoke.sh` (builds the sibling image from the host shell, clones `diego1401/GaussianWrapping`, compiles its 9 CUDA submodules for `sm_120`, and runs the 1-step forward/backward smoke gate before full reconstruction).
+
+---
+
+## Visualizing Phase D Outputs (`2DGS` Surfels & TSDF Mesh)
+
+See [`../docs/visualizing-3dgs.md`](../docs/visualizing-3dgs.md) for full viewer controls and troubleshooting.
+
+1. **Interactive 2DGS Surfel Checkpoint (`simple_viewer_2dgs.py` — `rgb`, `depth`, `normal`, `alpha`)**:
+   ```bash
+   CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+   python examples/simple_viewer_2dgs.py \
+     --ckpt results/dji_0492_phase_d1_2dgs_30k/ckpts/ckpt_29999.pt \
+     --output_dir results/dji_0492_phase_d1_2dgs_30k \
+     --port 8080
+   ```
+   Open **`http://localhost:8080`** and switch **Render Mode** between `rgb`, `depth`, `normal` (surface-aligned surfel normals), and `alpha`.
+
+2. **Exported Flattened 2DGS `.ply` in Standard 3DGS Viewer (`simple_viewer.py`)**:
+   ```bash
+   CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+   python examples/simple_viewer.py \
+     --ply results/dji_0492_phase_d1_2dgs_30k/ply/point_cloud_29999.ply \
+     --output_dir results/dji_0492_phase_d1_2dgs_30k \
+     --port 8080
+   ```
+
+3. **Metric ENU 2.5 cm TSDF Mesh Overlay (`simready_viewer.py` wireframe or external Blender/MeshLab)**:
+   - Vertex-colored mesh outputs: `results/dji_0492_phase_d1_2dgs_30k/straus_gtc26_2dgs_tsdf_metric_enu.ply` (and `.obj`, `2.10M` tris in Metric ENU).
+   - Quick wireframe overlay against Metric ENU 3DGS on `:8080`:
+     ```bash
+     CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+     python examples/simready_viewer.py \
+       --ply results/dji_0492_phase_c_geoint/export/straus_gtc26_metric_enu.ply \
+       --collider results/dji_0492_phase_d1_2dgs_30k/straus_gtc26_2dgs_tsdf_metric_enu.ply \
+       --port 8080
+     ```
+     Then toggle **Show Static PhysX Collider** in the `Hybrid SimReady Overlays` panel.

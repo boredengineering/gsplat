@@ -177,3 +177,44 @@ Instead of one monolithic black-box training loop, Phase C runs in **6 crisp, in
 ![Phase B vs Stage C.3A vs Stage C.3B Orbit Comparison](media/phase_b_vs_c3a_vs_c3b_orbit.jpg)
 
 ![Phase B vs Stage C.3A vs Stage C.3B Hero Text Verification](media/phase_b_vs_c_text_check.jpg)
+
+---
+
+## Visualizing Phase C GEOINT Outputs (`viser`)
+
+See [`../docs/visualizing-3dgs.md`](../docs/visualizing-3dgs.md) for full viewer controls and troubleshooting.
+
+1. **Phase C Metric ENU (`+Z` up, meters, `far_plane=500.0`) — Recommended (`simready_viewer.py`)**:
+   ```bash
+   CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+   python examples/simready_viewer.py \
+     --ply results/dji_0492_phase_c_geoint/export/straus_gtc26_metric_enu.ply \
+     --output_dir results/dji_0492_phase_c_geoint \
+     --port 8080
+   ```
+   Open **`http://localhost:8080`**. Using [`examples/simready_viewer.py`](../../../examples/simready_viewer.py) ensures `far_plane=500.0` (preventing clipping of the fused 136 m DC city block) and `rasterize_mode="antialiased"`.
+
+2. **Phase C Normalized Viewer Space (`simple_viewer.py`)**:
+   ```bash
+   CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+   python examples/simple_viewer.py \
+     --ply results/dji_0492_phase_c_geoint/c3b_aerial_geoint.ply \
+     --output_dir results/dji_0492_phase_c_geoint \
+     --port 8080
+   ```
+
+3. **Live Side-by-Side Comparison: Phase B (`:8080`) vs. Phase C (`:8081`)**:
+   ```bash
+   # Terminal 1 — Phase B Difix3D+ (http://localhost:8080)
+   CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+   python examples/simple_viewer.py \
+     --ply results/dji_0492_phase_b_difix/round2/distilled_r2_clean.ply \
+     --port 8080
+
+   # Terminal 2 — Phase C GEOINT (http://localhost:8081)
+   CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 \
+   python examples/simple_viewer.py \
+     --ply results/dji_0492_phase_c_geoint/c3b_aerial_geoint.ply \
+     --port 8081
+   ```
+   *(Geospatial GIS outputs — `straus_dec2026_3dgs_ortho_8cm.tif`, `straus_dec2026_3dgs_dsm_8cm.tif`, and `tileset.json` — live under `results/dji_0492_phase_c_geoint/export/` for QGIS / CesiumJS inspection.)*
