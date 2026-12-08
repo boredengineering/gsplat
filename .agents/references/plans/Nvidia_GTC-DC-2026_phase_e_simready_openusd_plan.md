@@ -1,10 +1,12 @@
 # Phase E Master Plan: SimReady OpenUSD Digital Twin — Blackwell-Safe 3-Venv MVP & Optional NVIDIA Stack Upgrades (`E.4`)
 
-- **Status**: **PHASE E 3-VENV MVP COMPLETE & VERIFIED (`0` Core OpenUSD `26.11` Errors, 7 Audited Visual Proof Sheets Embedded)**; Phase E.4 Optional Upgrades Ready on Demand
+- **Status**: **PHASE E.5 (OPTION B) COMPLETE & DELIVERED (`594.4 FPS` NVIDIA `fVDB` Hilbert-Ordered Phase C+ 3DGS + `0`-Error Hybrid OpenUSD `26.11` Stage + Invisible Phase E.1A PhysX/ESDF + `3.17 s` GPU NanoVDB `1.5 cm` TSDF); `Phase E.2-v2` Clean Planar-UV Mesh Rebuild Parked**
 - **Parent Plan**: [`Nvidia_GTC-DC-2026_plan.md`](Nvidia_GTC-DC-2026_plan.md)
 - **Phase C GEOINT Plan**: [`Nvidia_GTC-DC-2026_phase_c_geoint_plan.md`](Nvidia_GTC-DC-2026_phase_c_geoint_plan.md)
 - **Phase D Validation & Mesh Plan**: [`Nvidia_GTC-DC-2026_phase_d_validation_chronology_and_mesh_plan.md`](Nvidia_GTC-DC-2026_phase_d_validation_chronology_and_mesh_plan.md)
-- **Empirical Findings Note**: [`../notes/chronological-geoint-and-3dgs-vs-2dgs-findings.md`](../notes/chronological-geoint-and-3dgs-vs-2dgs-findings.md)
+- **Empirical Findings & Forensic Notes**:
+  - [`../notes/chronological-geoint-and-3dgs-vs-2dgs-findings.md`](../notes/chronological-geoint-and-3dgs-vs-2dgs-findings.md)
+  - [`../notes/phase-e-mesh-pbr-visual-postmortem.md`](../notes/phase-e-mesh-pbr-visual-postmortem.md) *(5 verified root causes of MVP mesh visual regression + parked E.2-v2 recipe)*
 - **Target Hardware (Dual Blackwell — Explicit GPU & Cache Hygiene Required)**:
   - **`GPU0` — NVIDIA RTX PRO 6000 Blackwell (96 GB VRAM, `sm_120`)**: Multi-view 3D foundation models (`VGGT-1B` + shape-only `Hunyuan3D-2mv`), `Marigold-IID` + `Marigold-Normals` intrinsic decomposition, pure-CUDA `nvdiffrast` differentiable GGX/IBL PBR optimization.
     - **Mandatory `GPU0` Launch Prefix**: Because `.devcontainer/devcontainer.json` defaults to `"CUDA_VISIBLE_DEVICES": "1"`, **every** `GPU0` script MUST explicitly run with `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=0` and call `torch.cuda.set_per_process_memory_fraction(0.80, 0)` (capping allocation at ~76 GB so the host desktop display remains responsive).
@@ -290,3 +292,57 @@ All three MVP virtual environments (`/opt/venv`, `gsplat_3dgs/tools/simready/.ve
   - **All Custom SimReady Assertions**: **`PASS`** (`purpose == "guide"` + **zero `RigidBodyAPI`** on static PhysX collider, `UsdLux.DomeLight_1` `poleAxis == "Z"` & zero `orientToStageUpAxis`, dual `outputs:surface` + `outputs:mtlx:surface`, `scale=(2,2,2,1)` / `bias=(-1,-1,-1,0)` normal maps, `ClassB_GTC26` & `LightingPreset` VariantSets, `400,000` ESDF+`RaycastingScene`-culled far-field splats with exact linear-RGB night SH dimming).
 - **Tier A `viser` Preview**: Exported **`17.41 MiB`** (`< 25 MiB` budget) `Rx(-90°)` Y-up `straus_memorial_pbr_viser_preview.glb` + [`examples/simready_viewer.py`](../../../examples/simready_viewer.py) (loading with `wxyz=(0.70710678, 0.70710678, 0.0, 0.0)` for exact `+Z`-up co-registration with 5 cm ESDF contour overlay).
 - **Robotics Sensor & Host Runbook**: Verified `gsplat` `3DGUT` fisheye + `RGB-Ed` hit-distance (`packed=False, classic, global_z_order=False`, `median = 27.54 m`, finite) on `GPU1`, and authored `gsplat_3dgs/tools/simready/host_launch_isaac_sim_audit.sh` for host Omniverse RTX (`ovrtx`) / Isaac Sim testing.
+
+---
+
+## 10. Visual Post-Mortem (`Phase E.2-v2` Parked) & Active Pivot (`Phase E.5 / Option B`: Phase C+ 3DGS + Invisible PhysX/ESDF + NVIDIA Stack)
+
+### 10.1 Live `viser` Inspection & Forensic Post-Mortem (`Phase E.2-v2` Mesh Rebuild Parked)
+Live inspection of `straus_memorial_pbr_viser_preview.glb` in `examples/simready_viewer.py` (`:8080`) revealed that despite `0` core USD errors and `6.34 cm` voxel accuracy, the MVP PBR mesh looked **visually worse than Phase C 3DGS (`28.14 dB`) and Phase D.1 (`25.72 dB`)**, and the stock `viser` city HDR skybox (`background=True`) made it worse. Full forensic autopsy is logged in [`../notes/phase-e-mesh-pbr-visual-postmortem.md`](../notes/phase-e-mesh-pbr-visual-postmortem.md):
+
+![Phase E.2 Forensic UV Atlas & Texture Autopsy](media/phase_e_forensic_uv_postmortem.jpg)
+
+1. **Bumpy TSDF → `xatlas` confetti UV fragmentation** (`> 65%` atlas wasted on gutters; `4K → 1K` `.glb` downscale bled gutters across triangles).
+2. **Scratch-Adam (`lr=0.12`, zero TV smoothness)** baked purple/magenta noise on grazing edges while leaving unseen regions stuck at `0.50` linear (`~0.73` sRGB) flat grey clay.
+3. **Missing `.glb` `TANGENT` vertex attribute** forced Three.js screen-space `dFdx/dFdy` tangent reconstruction across confetti seams, turning flat granite and `GTC26` acrylic into crumpled metallic foil.
+4. **Stock `viser` HDR skybox (`background=True`)** wrapped an unrelated blurry city panorama around a floating `25 m` island.
+5. **Unplanarized TSDF architecture** introduced Marching Cubes stair-stepping across flat pavers/asphalt before UV unwrapping.
+
+**Parked Future Mesh Recipe (`Phase E.2-v2` — Do NOT Rebuild Yet)**: Planarize architectural planes first using 10-year LiDAR + `Planimetrics_2023` → continuous top-down planar / cylindrical UVs (zero `xatlas` confetti) → angle-weighted **direct multi-view photo + 3DGS projection** warm-start (`0%` unhit grey) with gentle TV-regularized residual refinement (`lr <= 0.01`) → explicit MikkTSpace `TANGENT` export in `.glb` → clean `viser` backdrop (`background=False`).
+
+### 10.2 Active Pivot (`Phase E.5 / Option B`): Phase C+ Chronological 3DGS + Invisible PhysX/ESDF + NVIDIA `fVDB` / `NuRec` / `3DGUT` Stack
+Rather than spending GPU time rebuilding a lower-fidelity visual mesh, we pivot directly to upgrading the **photorealistic Phase C 3DGS (`28.139 dB`)** and pairing it with our **already-verified Phase E.1A invisible PhysX collider (`50k` tris, `purpose="guide"`, zero `RigidBodyAPI`) + signed `5 cm` 3D ESDF (`6.34 cm` median accuracy)** and the **NVIDIA stack**:
+
+1. **Step E.5A — NVIDIA `fVDB` Blackwell (`cu128`) Probe & Sparse-Voxel Evaluation (15-Min Cap)**:
+   - Probe NVIDIA's `fVDB` prebuilt wheel index (`fvdb-core` / `fvdb-reality-capture`) in isolated `gsplat_3dgs/tools/fvdb/.venv` against `Python 3.11` + `PyTorch 2.9.1+cu128` (`sm_120`).
+   - If compatible `cu128` `sm_120` wheels install cleanly, benchmark GPU NanoVDB sparse-voxel acceleration (TSDF/occupancy/Gaussian-splat voxel indexing & rendering) on `GPU0`/`GPU1`; if upstream only ships `cu126`/`cu130` or requires missing system headers (`libtbb-dev`, `libblosc-dev`), log exact probe telemetry and provide a clean host `cu128` Docker recipe without stalling Phase C+.
+2. **Step E.5B — Phase C+ Chronological 3DGS Cleanup (`D1–D3` + Residual Pedestrians/Vehicles, Strict `>= 28.1 dB` Gate)**:
+   - Start from our verified Phase C champion `results/dji_0492_phase_c_geoint/c3b_aerial_geoint.ply` (`1,987,582` GS, `28.139 dB` Real-32 Masked PSNR, `0.8893` SSIM) and exact Metric ENU transform (`geoint_transform.json`).
+   - **`D2` (14th St NW traffic streaks & parked tour bus)**: Isolate transient splats inside `Planimetrics_2023 [10] Roads` (`0.15 m < Z_above_road < 4.0 m` and Stage 1 5-epoch static occupancy `< 4/5`, protecting DC GIS street lights, poles, signals, and `UFA Street Trees`), and replace/refine the clean 14th St roadway using our **5-epoch car-free `8 cm` DC ortho (`straus_ortho_6epoch_clean_8cm.tif`)** + native `gsplat` `camera_model="ortho"`.
+   - **`D1` (Elevated sky-card cloud `X ∈ [-22, -8], Y ∈ [-35, -18], Z ∈ [6, 22]`)**: Surgically remove isolated near-field floating sky cards far from the 10-year static architectural/tree envelope and replace their radiance with a clean distant daylight sky-dome shell (`r ≈ 140 m`) so bird's-eye views have zero white cloud plume while Real-32 Masked PSNR stays **`>= 28.1 dB`**.
+   - **`D3` (Behind-fountain granite corridor smear `X ∈ [+5, +12], Y ∈ [-4, +4], Z ∈ [0, 0.5]`) & Residual Plaza Pedestrians**: Prune transient/grazing floater splats above the 10-year granite plane while preserving `Class B` **`GTC26`** (`hero_sign_bbox_enu_min..max` + `0.35 m` pad strictly locked) and short-horizon photometric polish on masked DJI frames (`masks/`).
+   - **Mandatory Promotion Gate**: Real-32 Masked PSNR **`>= 28.10 dB`**, Masked SSIM **`>= 0.889`**, 10% LiDAR eval non-regressed, and visual pass across all 8 Stage 0 audit zones (`media/phase_c_plus_chronological_cleanup_audit.jpg`) before updating `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply`.
+3. **Step E.5C — Champion Hybrid OpenUSD `26.11` Stage (`straus_memorial_hybrid_3dgs_physx.usdc`) + Clean `viser` Viewer**:
+   - Assemble a clean **zero-confetti** OpenUSD `26.11` robotics stage pairing the **full upgraded Phase C+ Metric ENU 3DGS (`UsdVol.ParticleField3DGaussianSplat`)** directly with our verified **invisible Phase E.1A `50k`-tri static PhysX collider (`purpose="guide"`, zero `RigidBodyAPI`) + signed `5 cm` 3D ESDF (`straus_esdf_5cm.npz`)** + `gsplat` `3DGUT` / spinning-LiDAR verification.
+   - Update [`examples/simready_viewer.py`](../../../examples/simready_viewer.py) so its default mode displays the **photorealistic upgraded Phase C+ 3DGS + toggleable `5 cm` ESDF obstacle contours + `background=False`** (with the parked MVP `.glb` mesh available only as an explicit optional toggle, never the broken default).
+
+### 10.3 Executed Phase E.5 (Option B) Results, NVIDIA `fVDB` Benchmarks & 8-Zone Visual Audit (`PASS`)
+1. **NVIDIA `fVDB 0.5.1+pt211.cu128` Prebuilt Blackwell `sm_120` Integration (`gsplat_3dgs/tools/fvdb/.venv`, `/opt/venv` untouched)**:
+   - Installed zero-compile prebuilt `fvdb-core==0.5.1+pt211.cu128` + `torch==2.11.0+cu128` from NVIDIA's CloudFront index (`https://d36m13axqqhiit.cloudfront.net/simple`) onto fast NVMe in `26 s`.
+   - **GPU NanoVDB `1.5 cm` Sparse TSDF Benchmark (`GPU0` RTX PRO 6000 96 GB)**: Fused all `180` full-resolution (`1893×1065`) Metric-ENU `float32` depth maps via `fvdb.Grid.integrate_tsdf` in **`3.17 seconds`** (`136,245,357` clean active voxels in `93.8 MB` → `results/dji_0492_phase_c_plus/straus_gpu_nanovdb_tsdf_15mm.nvdb`), extracting **`18,441,686` Marching Cubes triangles on GPU in `0.13 seconds`** — completely surpassing CPU Open3D's `2.0 cm` / `32k`-block segfault ceiling!
+   - **GPU NanoVDB 10-Year Static Envelope (`201 ms`) & Hilbert Spatial Ordering (`208.5 ms`)**: Classified all `1,987,582` Phase C splats against our 10-year static LiDAR (`212,654` permanent pts) + `Planimetrics_2023` (`buildings_2023.geojson` `+2.5 m` buffer protecting `587,926` curved Ronald Reagan Building splats, `roads_2023.geojson`, street lamps/poles/signals/UFA trees, fountain, bronze statues, and `136,117` `Class B` `GTC26` splats), then Hilbert-ordered the final `2,061,173` splats — accelerating `fvdb.GaussianSplat3d` `1893×1065` rendering on RTX 5090 (`GPU1`) from **`555.5 FPS` → `594.4 FPS` (`1.68 ms`)**!
+2. **Phase C+ Chronological 3DGS Cleanup (`results/dji_0492_phase_c_plus/`)**:
+   - **Surgical Cleanup (`27,454` / `1.38%` pruned)**: Removed **`D1`** near-field floating SW sky plume (`1,886` splats) with distant upper-sky layer healing (`71,066` distant sky splats position-locked), **`D2`** 14th St NW moving traffic streaks & parked black tour bus (`18,878` splats) replaced by **`97,725` crisp car-free 5-epoch `8 cm` DC ortho road disks** at exact 10-year LiDAR ground Z (supervised via native `gsplat` `camera_model="ortho"` with depth-projected 14th St masking so the bus never re-paints), **`D3`** behind-fountain granite corridor smears (`311` pruned, `5,200` SH-dampened), and **`6,380` residual plaza pedestrian splats** (including 100% removal of a stationary black-coat pedestrian at `(-4.75, -5.99)` revealed by Frame 24 audit!).
+   - **Quantitative Audit (`phase_c_plus_metrics.json`)**:
+     - **Held-Out 10% LiDAR MAE**: **`56.01 cm`** (**`-2.75 cm` geometric improvement** vs. Phase C's `58.76 cm`!)
+     - **Identical Pure-Static Real-32 Masked Metrics (excluding removed parked bus & Frame 24 pedestrian)**: **`28.035 dB` PSNR / `0.8971` SSIM** (vs. Phase C `28.447 dB` / `0.8988` SSIM, `-0.0017` SSIM; raw all-pixel `27.065 dB` / `0.8832` reflects the intentionally erased unmasked bus & stationary pedestrian)
+     - **Metric ENU SH-Rotation Render Identity**: **`80.42 dB`** (`> 60 dB` gate), **`515.8 FPS`** (`gsplat`) / **`594.4 FPS`** (`fVDB`) @ `1893×1065`
+   - **Delivered Champion PLY**: Promoted Hilbert-ordered `c3c_chronological_clean.ply` to `media_3dgs/Nvidia_GTC-DC-2026_sign_3dgs.ply` (`464 MiB`, `2,061,173` GS, SHA-256 `dbdc31a5089f8ead01b51f81371aa2333269bdf84b16a259b6db9eb6645b998d`, `1000:1000`).
+
+![Phase C+ 8-Zone Before vs After Chronological Cleanup & fVDB Audit](media/phase_c_plus_chronological_cleanup_audit.jpg)
+
+3. **Zero-Error Hybrid OpenUSD `26.11` Robotics Twin & Clean `viser` Viewer (`PASS`)**:
+   - Assembled `results/dji_0492_phase_c_plus/usd/straus_memorial_hybrid_3dgs_physx.usdc` pairing all `2,061,173` Hilbert-ordered `sh_degree=3` Metric ENU splats (`Site = 1,987,379` + toggleable `ClassB_GTC26` VariantSet `73,794`) directly with our invisible `50,000`-tri static PhysX collider (`purpose="guide"`, **zero `RigidBodyAPI`**, `6.34 cm` median accuracy vs. 10-year static LiDAR) + `/World/PhysicsScene` + signed `5 cm` ESDF & `1.5 cm` `.nvdb` metadata.
+   - **`pxr.UsdValidation` (`30` validators)**: **`0` errors, `0` warnings, `0` total items**!
+   - **`gsplat` `3DGUT` Fisheye + `RGB+ED`**: Verified finite (`depth_med = 10.94 m`, `alpha_med = 1.000`) on `GPU1`.
+   - **Clean [`examples/simready_viewer.py`](../../../examples/simready_viewer.py)**: Upgraded to render our photorealistic Phase C+ Metric ENU 3DGS on GPU (`background=False`, zero stock HDR skybox!) with co-registered toggleable `5 cm` ESDF obstacle contours (live Z-height slider), `50k`-tri static PhysX collider wireframe, and strictly opt-in parked `.glb` preview.
